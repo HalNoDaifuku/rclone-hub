@@ -1,5 +1,6 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+// バンドラーを使わないため、Tauriが注入するグローバルAPI(withGlobalTauri)を使う
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
 
 // --- サイドバー切り替え ---
 const navItems = document.querySelectorAll(".nav-item");
