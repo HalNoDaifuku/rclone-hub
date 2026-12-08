@@ -1,0 +1,26 @@
+{
+  "productName": "rclonehub",
+  "version": "0.1.0",
+  "identifier": "com.halnodaifuku.rclonehub",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "rclonehub",
+        "width": 1100,
+        "height": 720,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": []
+  }
+}

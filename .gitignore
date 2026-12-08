@@ -6,3 +6,9 @@ Icon?
 # Rust
 /target
 Cargo.lock
+
+# Tauri / Node
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+dist/

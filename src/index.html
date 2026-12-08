@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<title>rclonehub</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- 左サイドバー: カテゴリ切り替え -->
+    <nav class="sidebar">
+      <div class="brand">rclonehub</div>
+      <button class="nav-item active" data-view="browse">📁 ブラウズ</button>
+      <button class="nav-item" data-view="sync">🔄 同期</button>
+      <button class="nav-item" data-view="mount">💾 マウント</button>
+    </nav>
+
+    <main class="content">
+      <!-- ブラウズ画面 -->
+      <section id="view-browse" class="view active">
+        <h1>リモートをブラウズ</h1>
+        <div class="row">
+          <select id="remote-select"></select>
+          <input id="path-input" type="text" placeholder="パス(空欄でルート)" value="" />
+          <button id="btn-list">一覧取得</button>
+        </div>
+        <table class="file-table">
+          <thead><tr><th>名前</th><th>種別</th><th>サイズ</th><th>更新日時</th></tr></thead>
+          <tbody id="file-list"></tbody>
+        </table>
+      </section>
+
+      <!-- 同期画面 -->
+      <section id="view-sync" class="view">
+        <h1>同期(Sync)</h1>
+        <div class="row">
+          <input id="sync-source" type="text" placeholder="同期元 (例: remote:path または /local/path)" />
+          <input id="sync-dest" type="text" placeholder="同期先 (例: remote:path または /local/path)" />
+          <button id="btn-sync">同期開始</button>
+        </div>
+        <pre id="sync-log" class="log-box"></pre>
+      </section>
+
+      <!-- マウント画面 -->
+      <section id="view-mount" class="view">
+        <h1>マウント</h1>
+        <div class="row">
+          <select id="mount-remote-select"></select>
+          <input id="mount-point" type="text" placeholder="マウント先パス" />
+          <button id="btn-mount">マウント</button>
+          <button id="btn-unmount">アンマウント</button>
+        </div>
+        <p id="mount-status"></p>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
