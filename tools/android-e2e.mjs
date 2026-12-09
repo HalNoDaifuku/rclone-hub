@@ -144,13 +144,18 @@ await step("設定が無い初回は取り込み画面が出る", async () => {
 
 await step("rclone.conf を取り込める(librclone が動く)", async () => {
   await js(`(() => {
-    document.getElementById('conf-text').value = '[local]\\ntype = local\\n';
+    document.getElementById('conf-text').value = '[local]\\ntype = local\\n\\n[web]\\ntype = http\\nurl = https://downloads.rclone.org/\\n';
     document.getElementById('btn-import').click();
   })()`);
-  await waitFor(async () => (await text("conf-msg")).includes("リモート 1 件"), 60_000, "取り込み完了のメッセージ");
+  await waitFor(async () => (await text("conf-msg")).includes("リモート 2 件"), 60_000, "取り込み完了のメッセージ");
   const remotes = await invoke("list_remotes");
   assert(remotes.includes("local"), `list_remotes に local が無い: ${JSON.stringify(remotes)}`);
   shot("02-imported");
+});
+
+await step("ネットワーク: HTTPSのリモート(DNS/TLS証明書)を一覧できる", async () => {
+  const files = await waitFor(() => invoke("list_path", { remote: "web", path: "" }), 60_000, "https://downloads.rclone.org/ の一覧取得");
+  assert(Array.isArray(files) && files.length > 0, `一覧が空: ${JSON.stringify(files)}`);
 });
 
 await step("テスト用ファイルを用意する", async () => {
