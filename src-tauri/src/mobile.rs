@@ -170,9 +170,11 @@ pub fn list_remotes(app: AppHandle) -> Result<Vec<String>, String> {
 #[tauri::command(async)]
 pub fn list_path(app: AppHandle, remote: String, path: String) -> Result<Vec<RcloneFile>, String> {
     let rclone = load(&app)?;
+    // デスクトップ版(`rclone lsjson remote:path`)と同じ意味になるよう、
+    // パスはリモート指定(fs)の一部として渡す。
     let value = rclone.call(
         "operations/list",
-        &json!({ "fs": format!("{remote}:"), "remote": path, "opt": {} }),
+        &json!({ "fs": format!("{remote}:{path}"), "remote": "", "opt": {} }),
     )?;
     CONFIG_USED.store(true, Ordering::SeqCst);
     let list = value.get("list").cloned().unwrap_or_else(|| json!([]));

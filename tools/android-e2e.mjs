@@ -1,0 +1,225 @@
+// Androidエミュレーター上でAPKを実際に起動し、画面(WebView)をChrome DevTools Protocol経由で操作して
+// 設定の取り込み / ブラウズ / 同期 / 並列同期 を検証する。実機が無くてもCIで動作確認できるようにするためのもの。
+//
+// 使い方(adbが使える状態で): node tools/android-e2e.mjs <path/to/app.apk>
+// 出力: E2E_OUT(既定 e2e-report)にスクリーンショット・logcat・summary.md を保存する。
+
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const PKG = "com.halnodaifuku.rclonehub";
+const APK = process.argv[2];
+const OUT = process.env.E2E_OUT || "e2e-report";
+const BASE = `/data/data/${PKG}/files/rh`;
+
+if (!APK) {
+  console.error("usage: node tools/android-e2e.mjs <apk>");
+  process.exit(2);
+}
+mkdirSync(OUT, { recursive: true });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const adb = (args, opts = {}) => execFileSync("adb", args, { encoding: "utf8", ...opts });
+const sh = (cmd) => adb(["shell", cmd]);
+const asApp = (cmd) => sh(`run-as ${PKG} sh -c '${cmd}'`);
+
+function shot(name) {
+  const buf = execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 64 * 1024 * 1024 });
+  writeFileSync(join(OUT, `${name}.png`), buf);
+}
+
+const results = [];
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log(`✔ ${name}`);
+  } catch (e) {
+    results.push({ name, ok: false, detail: String(e?.message ?? e) });
+    console.log(`✘ ${name}: ${e?.message ?? e}`);
+    try {
+      shot(`fail-${name.replace(/\W+/g, "_")}`);
+    } catch {
+      /* 画面が取れなくても続行 */
+    }
+  }
+}
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+async function waitFor(fn, timeoutMs, what) {
+  const end = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < end) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) {
+      last = e;
+    }
+    await sleep(1000);
+  }
+  throw new Error(`タイムアウト: ${what}${last ? ` (${last.message ?? last})` : ""}`);
+}
+
+// ---- Chrome DevTools Protocol(WebViewのデバッグソケット経由) ----
+let cdp;
+async function connectCdp(pid) {
+  adb(["forward", "tcp:9222", `localabstract:webview_devtools_remote_${pid}`]);
+  const targets = await waitFor(
+    async () => {
+      const t = await (await fetch("http://127.0.0.1:9222/json")).json();
+      return t.some((x) => x.type === "page") ? t : null;
+    },
+    60_000,
+    "WebViewのデバッグ接続(デバッグビルドでWebViewのデバッグが有効か確認)",
+  );
+  const page = targets.find((x) => x.type === "page");
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((res, rej) => {
+    ws.onopen = res;
+    ws.onerror = () => rej(new Error("WebSocket接続に失敗"));
+  });
+  let id = 0;
+  const pending = new Map();
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) {
+      pending.get(m.id)(m);
+      pending.delete(m.id);
+    }
+  };
+  cdp = {
+    send: (method, params = {}) =>
+      new Promise((res) => {
+        const i = ++id;
+        pending.set(i, res);
+        ws.send(JSON.stringify({ id: i, method, params }));
+      }),
+  };
+}
+
+/** ページ内でJSを実行して結果を返す(Promiseも待つ) */
+async function js(expression) {
+  const m = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  if (m.error) throw new Error(JSON.stringify(m.error));
+  const r = m.result;
+  if (r.exceptionDetails) {
+    throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text || "JS error");
+  }
+  return r.result.value;
+}
+const invoke = (cmd, args = {}) =>
+  js(`window.__TAURI__.core.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`);
+const text = (id) => js(`document.getElementById(${JSON.stringify(id)}).textContent`);
+
+// ---- テスト本体 ----
+console.log(`APK: ${APK}`);
+adb(["wait-for-device"]);
+adb(["install", "-r", APK]);
+
+await step("アプリを起動できる", async () => {
+  adb(["shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1"]);
+  const pid = await waitFor(() => sh(`pidof ${PKG}`).trim().split(/\s+/)[0], 30_000, "アプリのプロセス");
+  await connectCdp(pid);
+  await waitFor(() => js("typeof window.__TAURI__ === 'object' && document.readyState === 'complete'"), 30_000, "画面の読み込み");
+});
+
+await step("モバイル版として動作する(マウント非表示・設定画面あり)", async () => {
+  const info = await invoke("platform_info");
+  assert(info.mobile === true, `platform_info.mobile が true ではない: ${JSON.stringify(info)}`);
+  const hidden = await js(
+    `getComputedStyle(document.querySelector('[data-view=mount]')).display === 'none' && getComputedStyle(document.querySelector('[data-view=settings]')).display !== 'none'`,
+  );
+  assert(hidden, "マウントが非表示、設定が表示になっていない");
+});
+
+await step("設定が無い初回は取り込み画面が出る", async () => {
+  await waitFor(() => js(`document.getElementById('view-settings').classList.contains('active')`), 30_000, "設定画面の表示");
+  shot("01-settings");
+});
+
+await step("rclone.conf を取り込める(librclone が動く)", async () => {
+  await js(`(() => {
+    document.getElementById('conf-text').value = '[local]\\ntype = local\\n';
+    document.getElementById('btn-import').click();
+  })()`);
+  await waitFor(async () => (await text("conf-msg")).includes("リモート 1 件"), 60_000, "取り込み完了のメッセージ");
+  const remotes = await invoke("list_remotes");
+  assert(remotes.includes("local"), `list_remotes に local が無い: ${JSON.stringify(remotes)}`);
+  shot("02-imported");
+});
+
+await step("テスト用ファイルを用意する", async () => {
+  asApp(`mkdir -p files/rh/src files/rh/dst1 files/rh/dst2 files/rh/dst3 && echo hello > files/rh/src/a.txt`);
+});
+
+await step("ブラウズ: フォルダの中身が表示される", async () => {
+  await js(`(() => {
+    document.querySelector('[data-view=browse]').click();
+    document.getElementById('remote-select').value = 'local';
+    document.getElementById('path-input').value = ${JSON.stringify(`${BASE}/src`)};
+    document.getElementById('btn-list').click();
+  })()`);
+  await waitFor(async () => (await text("file-list")).includes("a.txt"), 30_000, "a.txt が一覧に出る");
+  shot("03-browse");
+});
+
+await step("同期: 画面から実行して完了する", async () => {
+  await js(`(() => {
+    document.querySelector('[data-view=sync]').click();
+    document.getElementById('sync-source').value = ${JSON.stringify(`${BASE}/src`)};
+    document.getElementById('sync-dest').value = ${JSON.stringify(`${BASE}/dst1`)};
+    document.getElementById('btn-sync').click();
+  })()`);
+  await waitFor(async () => (await text("sync-log")).includes("同期完了"), 60_000, "同期完了のログ");
+  const files = await invoke("list_path", { remote: "local", path: `${BASE}/dst1` });
+  assert(files.some((f) => f.Name === "a.txt" && f.Size === 6), `同期先に a.txt(6バイト)が無い: ${JSON.stringify(files)}`);
+  shot("04-sync");
+});
+
+await step("同じ同期を同時に2つ実行できる(並列ジョブ)", async () => {
+  await js(`(() => {
+    window.__done = 0;
+    window.__TAURI__.event.listen('sync-finished', () => { window.__done++; });
+  })()`);
+  await Promise.all([
+    invoke("start_sync", { source: `${BASE}/src`, dest: `${BASE}/dst2` }),
+    invoke("start_sync", { source: `${BASE}/src`, dest: `${BASE}/dst3` }),
+  ]);
+  await waitFor(() => js("window.__done >= 2"), 60_000, "2つの同期ジョブの完了");
+  for (const d of ["dst2", "dst3"]) {
+    const files = await invoke("list_path", { remote: "local", path: `${BASE}/${d}` });
+    assert(files.some((f) => f.Name === "a.txt"), `${d} に a.txt が無い`);
+  }
+});
+
+await step("アプリが落ちていない", async () => {
+  const pid = sh(`pidof ${PKG}`).trim();
+  assert(pid, "アプリのプロセスが終了している");
+});
+
+// ---- レポート ----
+try {
+  const log = adb(["logcat", "-d", "-v", "time"], { maxBuffer: 256 * 1024 * 1024 });
+  writeFileSync(join(OUT, "logcat.txt"), log);
+  const key = log
+    .split("\n")
+    .filter((l) => /rclone|RustStdoutStderr|AndroidRuntime|FATAL|librclone|DEBUG|tombstone/i.test(l))
+    .join("\n");
+  writeFileSync(join(OUT, "logcat-key.txt"), key);
+} catch (e) {
+  console.log("logcat の取得に失敗:", e.message ?? e);
+}
+
+const failed = results.filter((r) => !r.ok);
+const summary =
+  `# Android E2E: ${failed.length === 0 ? "ALL PASSED" : `${failed.length} FAILED`}\n\n` +
+  results.map((r) => `- ${r.ok ? "✅" : "❌"} ${r.name}${r.detail ? `\n  - ${r.detail}` : ""}`).join("\n") +
+  "\n";
+writeFileSync(join(OUT, "summary.md"), summary);
+console.log("\n" + summary);
+process.exit(failed.length === 0 ? 0 : 1);

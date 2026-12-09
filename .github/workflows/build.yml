@@ -145,11 +145,31 @@ jobs:
   # Android: rclone を Go から librclone.so としてクロスビルドして APK に同梱する。
   # モバイルでは rclone の実行ファイルを起動できないため、ライブラリとして埋め込む。
   android:
-    name: Build (android)
+    name: Build (android ${{ matrix.abi }})
     needs: plan
     if: needs.plan.outputs.android == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 40
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 実機向け(配布用)
+          - abi: arm64-v8a
+            goarch: arm64
+            clang: aarch64-linux-android24-clang
+            rust: aarch64-linux-android
+            tauri: aarch64
+            artifact: rclonehub-android
+            test: false
+          # エミュレーター(自動E2Eテスト用)
+          - abi: x86_64
+            goarch: amd64
+            clang: x86_64-linux-android24-clang
+            rust: x86_64-linux-android
+            tauri: x86_64
+            artifact: rclonehub-android-x86_64
+            test: true
     env:
       # 同梱する rclone のバージョン(上げるときはここだけ変える)
       RCLONE_VERSION: v1.76.0
@@ -170,16 +190,16 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-android-arm64-${{ env.RCLONE_VERSION }}
+          key: go-android-${{ matrix.goarch }}-${{ env.RCLONE_VERSION }}
 
-      - name: Build librclone.so (arm64)
+      - name: Build librclone.so (${{ matrix.goarch }})
         working-directory: rclone-src
         run: |
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           echo "NDK: $NDK"
-          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/${{ matrix.clang }}"
           test -x "$CC"
-          CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$CC" \
+          CGO_ENABLED=1 GOOS=android GOARCH=${{ matrix.goarch }} CC="$CC" \
             go build -buildmode=c-shared -trimpath \
               -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384" \
               -o "$GITHUB_WORKSPACE/librclone.so" github.com/rclone/rclone/librclone
@@ -196,7 +216,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: ${{ matrix.rust }}
 
       - uses: mozilla-actions/sccache-action@v0.0.11
 
@@ -211,13 +231,13 @@ jobs:
 
       - name: Bundle librclone.so into the APK
         run: |
-          dir=src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a
+          dir=src-tauri/gen/android/app/src/main/jniLibs/${{ matrix.abi }}
           mkdir -p "$dir"
           cp librclone.so "$dir/"
 
       # デバッグ署名のAPKを作る(自分の端末に直接インストールする用途)
       - name: Build APK
-        run: npx tauri android build --apk --debug --target aarch64
+        run: npx tauri android build --apk --debug --target ${{ matrix.tauri }}
 
       - name: sccache stats
         if: always()
@@ -226,8 +246,35 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: rclonehub-android
+          name: ${{ matrix.artifact }}
           path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
+
+      # ---- エミュレーターで実際に起動して自動E2Eテスト(実機が無くても動作確認する) ----
+      - name: Enable KVM
+        if: matrix.test
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Android emulator E2E
+        if: matrix.test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          script: node tools/android-e2e.mjs "$(ls src-tauri/gen/android/app/build/outputs/apk/*/*/*.apk | head -n1)"
+
+      - name: Upload E2E report
+        if: always() && matrix.test
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-report
+          path: e2e-report
+          if-no-files-found: warn
+          retention-days: 7
