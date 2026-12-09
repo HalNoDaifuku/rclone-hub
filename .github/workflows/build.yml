@@ -108,6 +108,18 @@ jobs:
       - name: Build
         run: npx tauri build --bundles "${{ matrix.bundles }}"
 
+      # 同期ジョブ(同時実行・変更検知・停止)を本物のrcloneで検証する
+      - name: Install rclone (for tests)
+        if: matrix.name == 'linux'
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          rclone version
+
+      - name: Test sync jobs
+        if: matrix.name == 'linux'
+        working-directory: src-tauri
+        run: cargo test --lib -- --test-threads=1 --nocapture
+
       - name: sccache stats
         if: always()
         run: sccache --show-stats

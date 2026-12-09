@@ -76,12 +76,15 @@ pub struct JobState {
     jobs: Mutex<HashMap<u32, SyncJob>>,
 }
 
-fn emit_state(app: &AppHandle, id: u32, state: &str) {
-    let _ = app.emit("sync-state", json!({ "id": id, "state": state }));
+/// イベント送信先。本番ではTauriのemit、テストでは記録用の関数を渡す。
+pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+fn emit_state(app: &Emit, id: u32, state: &str) {
+    app("sync-state", json!({ "id": id, "state": state }));
 }
 
-fn emit_line(app: &AppHandle, id: u32, kind: &str, line: String) {
-    let _ = app.emit("sync-progress", json!({ "id": id, "kind": kind, "line": line }));
+fn emit_line(app: &Emit, id: u32, kind: &str, line: String) {
+    app("sync-progress", json!({ "id": id, "kind": kind, "line": line }));
 }
 
 /// rclone の --use-json-log の1行を、人が読める(kind, 文字列)に変換する
@@ -115,7 +118,7 @@ fn format_log_line(raw: &str) -> Option<(&'static str, String)> {
 
 /// rclone sync を1回実行して完了を待つ。成功なら true。
 fn run_sync_once(
-    app: &AppHandle,
+    app: &Emit,
     id: u32,
     source: &str,
     dest: &str,
@@ -173,7 +176,7 @@ fn run_sync_once(
     ok && !stop.load(Ordering::SeqCst)
 }
 
-fn run_job(app: AppHandle, id: u32, source: String, dest: String, watch: bool, job: SyncJobHandle) {
+fn run_job(app: Emit, id: u32, source: String, dest: String, watch: bool, job: SyncJobHandle) {
     let SyncJobHandle { stop, child } = job;
 
     // 変更検知の準備(同期元がローカルフォルダのときだけ可能)
@@ -235,31 +238,28 @@ struct SyncJobHandle {
     child: Arc<Mutex<Option<Child>>>,
 }
 
-/// 同期ジョブを開始してIDを返す。同じ内容のジョブを複数同時に起動してもよい。
-#[tauri::command]
-pub fn start_sync(
-    app: AppHandle,
-    state: State<Arc<JobState>>,
+/// 同期ジョブを開始してIDを返す(GUIに依存しない本体)
+pub fn spawn_job(
+    jobs: &Arc<JobState>,
+    emit: Emit,
     source: String,
     dest: String,
-    watch: Option<bool>,
+    watch: bool,
 ) -> Result<u32, String> {
-    let watch = watch.unwrap_or(false);
     if watch && !Path::new(&source).is_dir() {
         return Err("変更検知は、同期元がこのパソコン上の既存フォルダのときだけ使えます".to_string());
     }
-    let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+    let id = jobs.next_id.fetch_add(1, Ordering::SeqCst) + 1;
     let stop = Arc::new(AtomicBool::new(false));
     let child = Arc::new(Mutex::new(None));
-    state
-        .jobs
+    jobs.jobs
         .lock()
         .map_err(|_| "内部状態のロックに失敗しました".to_string())?
         .insert(id, SyncJob { stop: stop.clone(), child: child.clone() });
 
-    let jobs = state.inner().clone();
+    let jobs = jobs.clone();
     std::thread::spawn(move || {
-        run_job(app, id, source, dest, watch, SyncJobHandle { stop, child });
+        run_job(emit, id, source, dest, watch, SyncJobHandle { stop, child });
         if let Ok(mut m) = jobs.jobs.lock() {
             m.remove(&id);
         }
@@ -267,10 +267,9 @@ pub fn start_sync(
     Ok(id)
 }
 
-/// 同期ジョブを停止する(実行中のrcloneも終了する)
-#[tauri::command]
-pub fn stop_sync(state: State<Arc<JobState>>, id: u32) -> Result<(), String> {
-    let m = state.jobs.lock().map_err(|_| "内部状態のロックに失敗しました".to_string())?;
+/// 同期ジョブを停止する(GUIに依存しない本体)
+pub fn stop_job(jobs: &Arc<JobState>, id: u32) -> Result<(), String> {
+    let m = jobs.jobs.lock().map_err(|_| "内部状態のロックに失敗しました".to_string())?;
     match m.get(&id) {
         Some(job) => {
             job.stop.store(true, Ordering::SeqCst);
@@ -281,6 +280,25 @@ pub fn stop_sync(state: State<Arc<JobState>>, id: u32) -> Result<(), String> {
         }
         None => Err("そのジョブは既に終了しています".to_string()),
     }
+}
+
+#[tauri::command]
+pub fn start_sync(
+    app: AppHandle,
+    state: State<Arc<JobState>>,
+    source: String,
+    dest: String,
+    watch: Option<bool>,
+) -> Result<u32, String> {
+    let emit: Emit = Arc::new(move |name, payload| {
+        let _ = app.emit(name, payload);
+    });
+    spawn_job(state.inner(), emit, source, dest, watch.unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn stop_sync(state: State<Arc<JobState>>, id: u32) -> Result<(), String> {
+    stop_job(state.inner(), id)
 }
 
 /// `rclone mount` をバックグラウンドで起動する
@@ -312,5 +330,130 @@ pub fn stop_mount(state: State<MountState>, mount_point: String) -> Result<(), S
         Ok(())
     } else {
         Err("指定されたマウントポイントは見つかりませんでした".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! rclone が PATH にあることが前提(CIでインストールする)。
+    use super::*;
+    use std::fs;
+    use std::time::Instant;
+
+    fn recorder() -> (Emit, Arc<Mutex<Vec<(String, Value)>>>) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let l = log.clone();
+        let emit: Emit = Arc::new(move |n, v| l.lock().unwrap().push((n.to_string(), v)));
+        (emit, log)
+    }
+
+    fn states(log: &Arc<Mutex<Vec<(String, Value)>>>, id: u32) -> Vec<String> {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|(n, v)| n == "sync-state" && v["id"] == id)
+            .map(|(_, v)| v["state"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn wait(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(secs);
+        while Instant::now() < end {
+            if f() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        panic!("タイムアウト: {what}");
+    }
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("rclonehub-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn same_command_runs_concurrently() {
+        let src = tmp("c-src");
+        fs::write(src.join("a.txt"), "hello\n").unwrap();
+        let (d1, d2, d3) = (tmp("c-d1"), tmp("c-d2"), tmp("c-d3"));
+        let jobs = Arc::new(JobState::default());
+        let (emit, log) = recorder();
+        let s = src.to_string_lossy().to_string();
+        let ids: Vec<u32> = [&d1, &d2, &d3]
+            .iter()
+            .map(|d| spawn_job(&jobs, emit.clone(), s.clone(), d.to_string_lossy().to_string(), false).unwrap())
+            .collect();
+        // 同じ同期元で同時に3つ(IDは全て異なる)
+        assert_eq!(ids.len(), 3);
+        assert!(ids[0] != ids[1] && ids[1] != ids[2]);
+        for (id, d) in ids.iter().zip([&d1, &d2, &d3]) {
+            wait("同期完了", 60, || states(&log, *id).contains(&"done".to_string()));
+            assert_eq!(fs::read_to_string(d.join("a.txt")).unwrap(), "hello\n");
+        }
+    }
+
+    #[test]
+    fn same_source_and_dest_twice_is_allowed() {
+        let src = tmp("t-src");
+        fs::write(src.join("a.txt"), "x").unwrap();
+        let dst = tmp("t-dst");
+        let jobs = Arc::new(JobState::default());
+        let (emit, log) = recorder();
+        let (s, d) = (src.to_string_lossy().to_string(), dst.to_string_lossy().to_string());
+        let a = spawn_job(&jobs, emit.clone(), s.clone(), d.clone(), false).unwrap();
+        let b = spawn_job(&jobs, emit.clone(), s, d, false).unwrap();
+        assert_ne!(a, b);
+        for id in [a, b] {
+            wait("完了", 60, || {
+                let st = states(&log, id);
+                st.contains(&"done".to_string()) || st.contains(&"failed".to_string())
+            });
+        }
+    }
+
+    #[test]
+    fn watch_mode_syncs_changes_and_can_stop() {
+        let src = tmp("w-src");
+        fs::write(src.join("first.txt"), "1").unwrap();
+        let dst = tmp("w-dst");
+        let jobs = Arc::new(JobState::default());
+        let (emit, log) = recorder();
+        let id = spawn_job(
+            &jobs,
+            emit,
+            src.to_string_lossy().to_string(),
+            dst.to_string_lossy().to_string(),
+            true,
+        )
+        .unwrap();
+        // 最初の同期が済み、監視状態になる
+        wait("監視状態", 60, || states(&log, id).contains(&"idle".to_string()));
+        assert!(dst.join("first.txt").exists());
+
+        // 同期元にファイルを追加 → 自動で同期先へ反映される
+        fs::write(src.join("second.txt"), "2").unwrap();
+        wait("追加ファイルの自動同期", 30, || dst.join("second.txt").exists());
+
+        // 同期元で削除 → 同期先からも消える
+        fs::remove_file(src.join("first.txt")).unwrap();
+        wait("削除の自動同期", 30, || !dst.join("first.txt").exists());
+
+        stop_job(&jobs, id).unwrap();
+        wait("停止", 15, || states(&log, id).contains(&"stopped".to_string()));
+        wait("ジョブ一覧から消える", 5, || jobs.jobs.lock().unwrap().is_empty());
+        // 停止後の変更は反映されない
+        fs::write(src.join("third.txt"), "3").unwrap();
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(!dst.join("third.txt").exists());
+    }
+
+    #[test]
+    fn watch_rejects_non_local_source() {
+        let jobs = Arc::new(JobState::default());
+        let (emit, _log) = recorder();
+        assert!(spawn_job(&jobs, emit, "remote:path".into(), "/tmp/x".into(), true).is_err());
     }
 }
