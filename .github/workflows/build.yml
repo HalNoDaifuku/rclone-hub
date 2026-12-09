@@ -101,6 +101,23 @@ jobs:
       - name: Build
         run: npx tauri build --bundles "${{ matrix.bundles }}"
 
+      # ポータブル版: インストール不要の単体exe(実行にはWebView2が必要。Win10/11は標準搭載)
+      - name: Collect portable exe (Windows)
+        if: matrix.name == 'windows'
+        run: |
+          mkdir -p portable
+          cp src-tauri/target/release/rclone-hub.exe portable/rclonehub-portable.exe
+
+      - name: Upload portable exe (Windows)
+        if: matrix.name == 'windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: rclonehub-windows-portable
+          path: portable/rclonehub-portable.exe
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
       - name: Upload installers
         uses: actions/upload-artifact@v7
         with:
