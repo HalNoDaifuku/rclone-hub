@@ -1,0 +1,243 @@
+//! モバイル版(Android): rclone を共有ライブラリ(librclone.so)として読み込み、
+//! rc API(`RcloneRPC`)を直接呼び出す。実行ファイルの起動は行わない。
+//!
+//! librclone.so は CI で Go からクロスビルドし、APK の jniLibs に同梱する。
+
+use crate::types::RcloneFile;
+use libloading::{Library, Symbol};
+use serde_json::{json, Value};
+use std::ffi::{c_char, c_int, CStr, CString};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+/// librclone の `struct RcloneRPCResult` と同じレイアウト
+#[repr(C)]
+struct RpcResult {
+    output: *mut c_char,
+    status: c_int,
+}
+
+type RpcFn = unsafe extern "C" fn(*const c_char, *const c_char) -> RpcResult;
+type FreeFn = unsafe extern "C" fn(*mut c_char);
+
+struct Rclone {
+    /// ライブラリをアンロードしないよう保持する
+    _lib: Library,
+    rpc: RpcFn,
+    free: FreeFn,
+}
+
+static RCLONE: OnceLock<Result<Rclone, String>> = OnceLock::new();
+/// rclone が設定ファイルを読み込み済みか(読み込み後は設定の差し替えに再起動が必要)
+static CONFIG_USED: AtomicBool = AtomicBool::new(false);
+
+impl Rclone {
+    /// rc API を1回呼ぶ。status が 200 以外ならエラー文字列を返す。
+    fn call(&self, method: &str, input: &Value) -> Result<Value, String> {
+        let method = CString::new(method).map_err(|e| e.to_string())?;
+        let input = CString::new(input.to_string()).map_err(|e| e.to_string())?;
+        // SAFETY: librclone の RcloneRPC は渡した C 文字列を読むだけ。
+        // 戻り値の Output は RcloneFreeString で解放する責任が呼び出し側にある。
+        unsafe {
+            let res = (self.rpc)(method.as_ptr(), input.as_ptr());
+            let text = if res.output.is_null() {
+                String::new()
+            } else {
+                let s = CStr::from_ptr(res.output).to_string_lossy().into_owned();
+                (self.free)(res.output);
+                s
+            };
+            let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            if res.status == 200 {
+                Ok(value)
+            } else {
+                Err(value
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .unwrap_or_else(|| format!("rcloneがエラーを返しました (status {})", res.status)))
+            }
+        }
+    }
+}
+
+fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("データフォルダを取得できません: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("データフォルダを作成できません: {e}"))?;
+    Ok(dir.join("rclone.conf"))
+}
+
+/// librclone を読み込んで初期化する(初回のみ)
+fn load(app: &AppHandle) -> Result<&'static Rclone, String> {
+    RCLONE
+        .get_or_init(|| init(app))
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
+fn init(app: &AppHandle) -> Result<Rclone, String> {
+    let conf = config_path(app)?;
+    let dir = conf.parent().map(PathBuf::from).unwrap_or_default();
+    let cache = dir.join("cache");
+    let tmp = dir.join("tmp");
+    let _ = std::fs::create_dir_all(&cache);
+    let _ = std::fs::create_dir_all(&tmp);
+
+    // Android には HOME などが無いので、アプリ専用フォルダを指す
+    std::env::set_var("HOME", &dir);
+    std::env::set_var("XDG_CACHE_HOME", &cache);
+    std::env::set_var("TMPDIR", &tmp);
+
+    // SAFETY: 外部ライブラリの読み込みと、そのエクスポート関数の取得。
+    // シグネチャは librclone/librclone.go の //export 宣言と一致させている。
+    unsafe {
+        let lib = Library::new("librclone.so")
+            .map_err(|e| format!("librclone.so を読み込めませんでした: {e}"))?;
+        let initialize: Symbol<unsafe extern "C" fn()> = lib
+            .get(b"RcloneInitialize\0")
+            .map_err(|e| format!("RcloneInitialize が見つかりません: {e}"))?;
+        let rpc: RpcFn = *lib
+            .get::<RpcFn>(b"RcloneRPC\0")
+            .map_err(|e| format!("RcloneRPC が見つかりません: {e}"))?;
+        let free: FreeFn = *lib
+            .get::<FreeFn>(b"RcloneFreeString\0")
+            .map_err(|e| format!("RcloneFreeString が見つかりません: {e}"))?;
+        initialize();
+        let rclone = Rclone {
+            _lib: lib,
+            rpc,
+            free,
+        };
+        // 設定ファイルの場所を指定する(読み込み自体は最初のrc呼び出し時に行われる)
+        rclone.call("config/setpath", &json!({ "path": conf.to_string_lossy() }))?;
+        Ok(rclone)
+    }
+}
+
+/// 設定ファイル(rclone.conf)の有無を返す。ライブラリは初期化しない。
+#[tauri::command]
+pub fn config_status(app: AppHandle) -> Result<Value, String> {
+    let path = config_path(&app)?;
+    Ok(json!({
+        "hasConfig": path.exists(),
+        "loaded": CONFIG_USED.load(Ordering::SeqCst),
+    }))
+}
+
+/// rclone.conf の内容を保存する。rclone が設定を読み込む前にだけ反映できる。
+#[tauri::command(async)]
+pub fn import_config(app: AppHandle, text: String) -> Result<String, String> {
+    if CONFIG_USED.load(Ordering::SeqCst) {
+        return Err(
+            "すでに設定を読み込み済みです。アプリを完全に終了して開き直してから、もう一度取り込んでください。"
+                .to_string(),
+        );
+    }
+    if !text.lines().any(|l| {
+        let l = l.trim();
+        l.starts_with('[') && l.ends_with(']')
+    }) {
+        return Err("rclone.conf の形式ではありません([リモート名] の行がありません)。".to_string());
+    }
+    let path = config_path(&app)?;
+    std::fs::write(&path, text).map_err(|e| format!("保存できませんでした: {e}"))?;
+    Ok("取り込みました。".to_string())
+}
+
+#[tauri::command(async)]
+pub fn list_remotes(app: AppHandle) -> Result<Vec<String>, String> {
+    let rclone = load(&app)?;
+    let value = rclone.call("config/listremotes", &json!({}))?;
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    Ok(value
+        .get("remotes")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+#[tauri::command(async)]
+pub fn list_path(app: AppHandle, remote: String, path: String) -> Result<Vec<RcloneFile>, String> {
+    let rclone = load(&app)?;
+    let value = rclone.call(
+        "operations/list",
+        &json!({ "fs": format!("{remote}:"), "remote": path, "opt": {} }),
+    )?;
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    let list = value.get("list").cloned().unwrap_or_else(|| json!([]));
+    serde_json::from_value(list).map_err(|e| format!("結果を解析できませんでした: {e}"))
+}
+
+/// 非同期ジョブとして同期を開始し、進捗を `sync-progress` イベントで通知する。
+/// ジョブは rclone 側で並列に動くので、同じ操作を複数同時に実行できる。
+#[tauri::command]
+pub fn start_sync(app: AppHandle, source: String, dest: String) -> Result<(), String> {
+    let rclone = load(&app)?;
+    let started = rclone.call(
+        "sync/sync",
+        &json!({ "srcFs": source, "dstFs": dest, "_async": true }),
+    )?;
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    let job = started
+        .get("jobid")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| "ジョブIDを取得できませんでした".to_string())?;
+
+    std::thread::spawn(move || {
+        let group = format!("job/{job}");
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+
+            if let Ok(stats) = rclone.call("core/stats", &json!({ "group": group })) {
+                let num = |k: &str| stats.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+                let mb = |v: f64| v / 1_048_576.0;
+                let _ = app.emit(
+                    "sync-progress",
+                    format!(
+                        "{:.1} / {:.1} MB ・ {} / {} ファイル ・ {:.1} MB/s",
+                        mb(num("bytes")),
+                        mb(num("totalBytes")),
+                        num("transfers") as i64,
+                        num("totalTransfers") as i64,
+                        mb(num("speed")),
+                    ),
+                );
+            }
+
+            match rclone.call("job/status", &json!({ "jobid": job })) {
+                Ok(status) => {
+                    if status.get("finished").and_then(Value::as_bool) == Some(true) {
+                        let ok = status.get("success").and_then(Value::as_bool) == Some(true);
+                        if !ok {
+                            let err = status
+                                .get("error")
+                                .and_then(Value::as_str)
+                                .unwrap_or("不明なエラー");
+                            let _ = app.emit("sync-progress", format!("エラー: {err}"));
+                        }
+                        let _ = app.emit("sync-finished", "done");
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = app.emit("sync-progress", format!("エラー: {e}"));
+                    let _ = app.emit("sync-finished", "done");
+                    break;
+                }
+            }
+        }
+    });
+
+    Ok(())
+}

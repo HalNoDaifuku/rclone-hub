@@ -2,23 +2,22 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
-// --- サイドバー切り替え ---
+const $ = (id) => document.getElementById(id);
+
+// --- 画面切り替え ---
 const navItems = document.querySelectorAll(".nav-item");
 const views = document.querySelectorAll(".view");
-navItems.forEach((btn) => {
-  btn.addEventListener("click", () => {
-    navItems.forEach((b) => b.classList.remove("active"));
-    views.forEach((v) => v.classList.remove("active"));
-    btn.classList.add("active");
-    document.getElementById(`view-${btn.dataset.view}`).classList.add("active");
-  });
-});
+function showView(name) {
+  navItems.forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+  views.forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
+}
+navItems.forEach((btn) => btn.addEventListener("click", () => showView(btn.dataset.view)));
 
-// --- リモート一覧の読み込み(ブラウズ/マウント両方の<select>に反映) ---
+// --- リモート一覧の読み込み(ブラウズ/マウントの<select>に反映) ---
 async function loadRemotes() {
   try {
     const remotes = await invoke("list_remotes");
-    for (const sel of [document.getElementById("remote-select"), document.getElementById("mount-remote-select")]) {
+    for (const sel of [$("remote-select"), $("mount-remote-select")]) {
       sel.innerHTML = "";
       for (const r of remotes) {
         const opt = document.createElement("option");
@@ -27,48 +26,99 @@ async function loadRemotes() {
         sel.appendChild(opt);
       }
     }
+    return remotes;
   } catch (e) {
     console.error("リモート一覧の取得に失敗:", e);
+    return [];
   }
 }
-loadRemotes();
 
-// --- ブラウズ機能 ---
-document.getElementById("btn-list").addEventListener("click", async () => {
-  const remote = document.getElementById("remote-select").value;
-  const path = document.getElementById("path-input").value;
-  const tbody = document.getElementById("file-list");
-  tbody.innerHTML = "<tr><td colspan='4'>読み込み中...</td></tr>";
+// --- ブラウズ ---
+function messageRow(text) {
+  const tr = document.createElement("tr");
+  const td = document.createElement("td");
+  td.colSpan = 4;
+  td.textContent = text;
+  tr.appendChild(td);
+  return tr;
+}
+
+function joinPath(base, name) {
+  const b = base.replace(/\/+$/, "");
+  return b ? `${b}/${name}` : name;
+}
+
+function parentPath(p) {
+  const parts = p.replace(/\/+$/, "").split("/").filter(Boolean);
+  parts.pop();
+  return parts.join("/");
+}
+
+function cell(text) {
+  const td = document.createElement("td");
+  td.textContent = text;
+  return td;
+}
+
+async function listCurrent() {
+  const remote = $("remote-select").value;
+  const path = $("path-input").value;
+  const tbody = $("file-list");
+  tbody.replaceChildren(messageRow("読み込み中..."));
+  if (!remote) {
+    tbody.replaceChildren(messageRow("リモートがありません。rclone の設定を確認してください。"));
+    return;
+  }
   try {
     const files = await invoke("list_path", { remote, path });
-    tbody.innerHTML = "";
+    tbody.replaceChildren();
+    if (files.length === 0) tbody.appendChild(messageRow("(空です)"));
     for (const f of files) {
       const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td>${f.Name ?? f.name}</td>
-        <td>${(f.IsDir ?? f.is_dir) ? "フォルダ" : "ファイル"}</td>
-        <td>${(f.IsDir ?? f.is_dir) ? "-" : (f.Size ?? f.size)}</td>
-        <td>${f.ModTime ?? f.mod_time ?? ""}</td>`;
+      // ファイル名は外部由来の文字列なので、HTMLとして解釈させず textContent で入れる
+      const name = cell((f.IsDir ? "📁 " : "") + f.Name);
+      tr.append(name, cell(f.IsDir ? "フォルダ" : "ファイル"), cell(f.IsDir ? "-" : String(f.Size)), cell(f.ModTime ?? ""));
+      if (f.IsDir) {
+        tr.classList.add("is-dir");
+        tr.addEventListener("click", () => {
+          $("path-input").value = joinPath(path, f.Name);
+          listCurrent();
+        });
+      }
       tbody.appendChild(tr);
     }
   } catch (e) {
-    tbody.innerHTML = `<tr><td colspan="4">エラー: ${e}</td></tr>`;
+    tbody.replaceChildren(messageRow(`エラー: ${e}`));
   }
+}
+
+$("btn-list").addEventListener("click", listCurrent);
+$("btn-up").addEventListener("click", () => {
+  $("path-input").value = parentPath($("path-input").value);
+  listCurrent();
+});
+$("remote-select").addEventListener("change", () => {
+  $("path-input").value = "";
 });
 
-// --- 同期機能 ---
-const syncLog = document.getElementById("sync-log");
+// --- 同期 ---
+const syncLog = $("sync-log");
 listen("sync-progress", (event) => {
   syncLog.textContent += event.payload + "\n";
   syncLog.scrollTop = syncLog.scrollHeight;
 });
 listen("sync-finished", () => {
   syncLog.textContent += "--- 同期完了 ---\n";
+  syncLog.scrollTop = syncLog.scrollHeight;
 });
 
-document.getElementById("btn-sync").addEventListener("click", async () => {
-  const source = document.getElementById("sync-source").value;
-  const dest = document.getElementById("sync-dest").value;
+$("btn-sync").addEventListener("click", async () => {
+  const source = $("sync-source").value.trim();
+  const dest = $("sync-dest").value.trim();
+  if (!source || !dest) {
+    syncLog.textContent = "同期元と同期先を入力してください。\n";
+    return;
+  }
   syncLog.textContent = "";
   try {
     await invoke("start_sync", { source, dest });
@@ -77,26 +127,75 @@ document.getElementById("btn-sync").addEventListener("click", async () => {
   }
 });
 
-// --- マウント機能 ---
-document.getElementById("btn-mount").addEventListener("click", async () => {
-  const remote = document.getElementById("mount-remote-select").value;
-  const mountPoint = document.getElementById("mount-point").value;
-  const status = document.getElementById("mount-status");
+// --- マウント(デスクトップのみ) ---
+$("btn-mount").addEventListener("click", async () => {
+  const remote = $("mount-remote-select").value;
+  const mountPoint = $("mount-point").value;
   try {
     await invoke("start_mount", { remote, mountPoint });
-    status.textContent = `マウントしました: ${remote}: -> ${mountPoint}`;
+    $("mount-status").textContent = `マウントしました: ${remote}: -> ${mountPoint}`;
   } catch (e) {
-    status.textContent = `エラー: ${e}`;
+    $("mount-status").textContent = `エラー: ${e}`;
   }
 });
 
-document.getElementById("btn-unmount").addEventListener("click", async () => {
-  const mountPoint = document.getElementById("mount-point").value;
-  const status = document.getElementById("mount-status");
+$("btn-unmount").addEventListener("click", async () => {
+  const mountPoint = $("mount-point").value;
   try {
     await invoke("stop_mount", { mountPoint });
-    status.textContent = `アンマウントしました: ${mountPoint}`;
+    $("mount-status").textContent = `アンマウントしました: ${mountPoint}`;
   } catch (e) {
-    status.textContent = `エラー: ${e}`;
+    $("mount-status").textContent = `エラー: ${e}`;
   }
 });
+
+// --- 設定の取り込み(モバイルのみ) ---
+$("conf-file").addEventListener("change", (ev) => {
+  const file = ev.target.files && ev.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    $("conf-text").value = String(reader.result ?? "");
+  };
+  reader.readAsText(file);
+});
+
+$("btn-import").addEventListener("click", async () => {
+  const msg = $("conf-msg");
+  const text = $("conf-text").value;
+  if (!text.trim()) {
+    msg.textContent = "rclone.conf の内容が空です。";
+    return;
+  }
+  try {
+    msg.textContent = await invoke("import_config", { text });
+    $("conf-text").value = ""; // 認証情報を画面に残さない
+    const remotes = await loadRemotes();
+    msg.textContent += ` リモート ${remotes.length} 件を読み込みました。`;
+    if (remotes.length > 0) showView("browse");
+  } catch (e) {
+    msg.textContent = `エラー: ${e}`;
+  }
+});
+
+// --- 起動時の初期化 ---
+(async function init() {
+  let mobile = false;
+  try {
+    mobile = (await invoke("platform_info")).mobile === true;
+  } catch (e) {
+    console.error("platform_info の取得に失敗:", e);
+  }
+  document.body.classList.toggle("mobile", mobile);
+
+  if (mobile) {
+    // 設定ファイルが無いうちは rclone を初期化せず、取り込み画面を出す
+    const st = await invoke("config_status");
+    if (!st.hasConfig) {
+      showView("settings");
+      $("conf-msg").textContent = "最初に rclone.conf を取り込んでください。";
+      return;
+    }
+  }
+  await loadRemotes();
+})();

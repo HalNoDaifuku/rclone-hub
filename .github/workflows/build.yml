@@ -17,6 +17,10 @@ on:
         description: "macOS をビルド (分単価が高い)"
         type: boolean
         default: true
+      android:
+        description: "Android (APK) をビルド"
+        type: boolean
+        default: true
   push:
     tags:
       - "v*"
@@ -43,6 +47,7 @@ jobs:
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
       any: ${{ steps.m.outputs.any }}
+      android: ${{ steps.m.outputs.android }}
     steps:
       - id: m
         shell: bash
@@ -51,6 +56,7 @@ jobs:
           LIN: ${{ inputs.linux }}
           WIN: ${{ inputs.windows }}
           MAC: ${{ inputs.macos }}
+          AND: ${{ inputs.android }}
         run: |
           set -euo pipefail
           # 手動実行のときだけチェックボックスを見る。タグpushのときは全OS。
@@ -63,6 +69,7 @@ jobs:
           if pick "$MAC"; then add '{"name":"macos","os":"macos-latest","bundles":"dmg","timeout":15}'; fi
           echo "matrix=$m" >> "$GITHUB_OUTPUT"
           if [ "$m" = '[]' ]; then echo "any=false" >> "$GITHUB_OUTPUT"; else echo "any=true" >> "$GITHUB_OUTPUT"; fi
+          if pick "$AND"; then echo "android=true" >> "$GITHUB_OUTPUT"; else echo "android=false" >> "$GITHUB_OUTPUT"; fi
 
   build:
     name: Build (${{ matrix.name }})
@@ -131,6 +138,96 @@ jobs:
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  # Android: rclone を Go から librclone.so としてクロスビルドして APK に同梱する。
+  # モバイルでは rclone の実行ファイルを起動できないため、ライブラリとして埋め込む。
+  android:
+    name: Build (android)
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    env:
+      # 同梱する rclone のバージョン(上げるときはここだけ変える)
+      RCLONE_VERSION: v1.76.0
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch rclone source
+        run: git clone --depth 1 --branch "$RCLONE_VERSION" https://github.com/rclone/rclone rclone-src
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: rclone-src/go.mod
+          cache: false
+
+      # Goのビルドキャッシュ(rcloneは全バックエンドを含むため初回ビルドが重い)
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-android-arm64-${{ env.RCLONE_VERSION }}
+
+      - name: Build librclone.so (arm64)
+        working-directory: rclone-src
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          echo "NDK: $NDK"
+          CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          test -x "$CC"
+          CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$CC" \
+            go build -buildmode=c-shared -trimpath \
+              -ldflags "-s -w -extldflags=-Wl,-z,max-page-size=16384" \
+              -o "$GITHUB_WORKSPACE/librclone.so" github.com/rclone/rclone/librclone
+          ls -la "$GITHUB_WORKSPACE/librclone.so"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Install frontend tooling
+        run: npm install
+
+      - name: Set NDK_HOME
+        run: echo "NDK_HOME=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" >> "$GITHUB_ENV"
+
+      - name: Generate Android project
+        run: npx tauri android init --ci
+
+      - name: Bundle librclone.so into the APK
+        run: |
+          dir=src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$dir"
+          cp librclone.so "$dir/"
+
+      # デバッグ署名のAPKを作る(自分の端末に直接インストールする用途)
+      - name: Build APK
+        run: npx tauri android build --apk --debug --target aarch64
+
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: rclonehub-android
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 7
           compression-level: 0

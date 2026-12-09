@@ -1,4 +1,6 @@
-use serde::{Deserialize, Serialize};
+//! デスクトップ版: rclone の実行ファイルをサブプロセスとして都度呼び出す。
+
+use crate::types::RcloneFile;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -13,20 +15,10 @@ impl Default for MountState {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct RcloneFile {
-    #[serde(rename = "Name")]
-    pub name: String,
-    #[serde(rename = "Size")]
-    pub size: i64,
-    #[serde(rename = "IsDir")]
-    pub is_dir: bool,
-    #[serde(rename = "ModTime")]
-    pub mod_time: String,
-}
-
 /// `rclone listremotes` の結果を返す
-#[tauri::command]
+///
+/// `async` を付けて別スレッドで実行する(付けないとメインスレッドで動き、画面が固まる)。
+#[tauri::command(async)]
 pub fn list_remotes() -> Result<Vec<String>, String> {
     let output = Command::new("rclone")
         .arg("listremotes")
@@ -47,7 +39,7 @@ pub fn list_remotes() -> Result<Vec<String>, String> {
 }
 
 /// 指定したリモート/パスのファイル一覧をJSONで取得(rclone lsjson)
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_path(remote: String, path: String) -> Result<Vec<RcloneFile>, String> {
     let target = format!("{remote}:{path}");
     let output = Command::new("rclone")

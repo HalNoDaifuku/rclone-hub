@@ -2,17 +2,19 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>rclonehub</title>
 <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div class="app">
-    <!-- 左サイドバー: カテゴリ切り替え -->
+    <!-- 左サイドバー(スマホでは下部のタブバーになる) -->
     <nav class="sidebar">
       <div class="brand">rclonehub</div>
-      <button class="nav-item active" data-view="browse">📁 ブラウズ</button>
-      <button class="nav-item" data-view="sync">🔄 同期</button>
-      <button class="nav-item" data-view="mount">💾 マウント</button>
+      <button class="nav-item active" data-view="browse"><span class="ico">📁</span><span>ブラウズ</span></button>
+      <button class="nav-item" data-view="sync"><span class="ico">🔄</span><span>同期</span></button>
+      <button class="nav-item desktop-only" data-view="mount"><span class="ico">💾</span><span>マウント</span></button>
+      <button class="nav-item mobile-only" data-view="settings"><span class="ico">⚙️</span><span>設定</span></button>
     </nav>
 
     <main class="content">
@@ -21,28 +23,36 @@
         <h1>リモートをブラウズ</h1>
         <div class="row">
           <select id="remote-select"></select>
-          <input id="path-input" type="text" placeholder="パス(空欄でルート)" value="" />
+          <button id="btn-up" title="一つ上のフォルダへ">↑ 上へ</button>
           <button id="btn-list">一覧取得</button>
         </div>
-        <table class="file-table">
-          <thead><tr><th>名前</th><th>種別</th><th>サイズ</th><th>更新日時</th></tr></thead>
-          <tbody id="file-list"></tbody>
-        </table>
+        <div class="row">
+          <input id="path-input" type="text" placeholder="パス(空欄でルート)" value="" />
+        </div>
+        <div class="table-wrap">
+          <table class="file-table">
+            <thead><tr><th>名前</th><th>種別</th><th>サイズ</th><th>更新日時</th></tr></thead>
+            <tbody id="file-list"></tbody>
+          </table>
+        </div>
       </section>
 
       <!-- 同期画面 -->
       <section id="view-sync" class="view">
         <h1>同期(Sync)</h1>
+        <p class="note">同期先は同期元と同じ内容になります(同期先にだけあるファイルは削除されます)。</p>
         <div class="row">
           <input id="sync-source" type="text" placeholder="同期元 (例: remote:path または /local/path)" />
+        </div>
+        <div class="row">
           <input id="sync-dest" type="text" placeholder="同期先 (例: remote:path または /local/path)" />
           <button id="btn-sync">同期開始</button>
         </div>
         <pre id="sync-log" class="log-box"></pre>
       </section>
 
-      <!-- マウント画面 -->
-      <section id="view-mount" class="view">
+      <!-- マウント画面(デスクトップのみ) -->
+      <section id="view-mount" class="view desktop-only">
         <h1>マウント</h1>
         <div class="row">
           <select id="mount-remote-select"></select>
@@ -52,8 +62,26 @@
         </div>
         <p id="mount-status"></p>
       </section>
+
+      <!-- 設定画面(モバイルのみ): rclone.conf の取り込み -->
+      <section id="view-settings" class="view mobile-only">
+        <h1>設定</h1>
+        <p class="note">
+          パソコンで作った <code>rclone.conf</code> を取り込みます。
+          ファイルを選ぶか、中身を貼り付けてください。
+          設定にはパスワードやトークンが含まれるので、取り扱いに注意してください。
+        </p>
+        <div class="row">
+          <input id="conf-file" type="file" />
+        </div>
+        <textarea id="conf-text" rows="10" placeholder="[remote]&#10;type = ...&#10;..." spellcheck="false"></textarea>
+        <div class="row">
+          <button id="btn-import">取り込む</button>
+        </div>
+        <p id="conf-msg" class="note"></p>
+      </section>
     </main>
   </div>
-  <script type="module" src="main.js"></script>
+  <script src="main.js"></script>
 </body>
 </html>

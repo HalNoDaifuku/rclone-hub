@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "メインウィンドウの権限(イベントの受信など)",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

@@ -1,0 +1,45 @@
+mod types;
+
+// デスクトップ: rclone 実行ファイルを呼び出す / モバイル: librclone を直接呼び出す
+#[cfg(desktop)]
+mod desktop;
+#[cfg(mobile)]
+mod mobile;
+
+/// フロントエンドがUIを切り替えるために使う
+#[tauri::command]
+fn platform_info() -> serde_json::Value {
+    serde_json::json!({ "mobile": cfg!(mobile) })
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default();
+
+    #[cfg(desktop)]
+    let builder = builder
+        .manage(desktop::MountState::default())
+        .invoke_handler(tauri::generate_handler![
+            platform_info,
+            desktop::list_remotes,
+            desktop::list_path,
+            desktop::start_sync,
+            desktop::start_mount,
+            desktop::stop_mount,
+        ]);
+
+    // マウントはモバイルでは使えない(Androidはroot必須、iOSは不可)ので含めない
+    #[cfg(mobile)]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        platform_info,
+        mobile::config_status,
+        mobile::import_config,
+        mobile::list_remotes,
+        mobile::list_path,
+        mobile::start_sync,
+    ]);
+
+    builder
+        .run(tauri::generate_context!())
+        .expect("Tauriアプリの起動に失敗しました");
+}
