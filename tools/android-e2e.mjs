@@ -180,7 +180,7 @@ await step("同期: 画面から実行して完了する", async () => {
     document.getElementById('sync-dest').value = ${JSON.stringify(`${BASE}/dst1`)};
     document.getElementById('btn-sync').click();
   })()`);
-  await waitFor(async () => (await text("sync-log")).includes("同期完了"), 60_000, "同期完了のログ");
+  await waitFor(async () => (await text("job-list")).includes("同期完了"), 60_000, "同期完了の表示");
   const files = await invoke("list_path", { remote: "local", path: `${BASE}/dst1` });
   assert(files.some((f) => f.Name === "a.txt" && f.Size === 6), `同期先に a.txt(6バイト)が無い: ${JSON.stringify(files)}`);
   shot("04-sync");
@@ -189,12 +189,13 @@ await step("同期: 画面から実行して完了する", async () => {
 await step("同じ同期を同時に2つ実行できる(並列ジョブ)", async () => {
   await js(`(() => {
     window.__done = 0;
-    window.__TAURI__.event.listen('sync-finished', () => { window.__done++; });
+    window.__TAURI__.event.listen('sync-state', (e) => { if (e.payload.state === 'done' || e.payload.state === 'failed') window.__done++; });
   })()`);
-  await Promise.all([
+  const ids = await Promise.all([
     invoke("start_sync", { source: `${BASE}/src`, dest: `${BASE}/dst2` }),
     invoke("start_sync", { source: `${BASE}/src`, dest: `${BASE}/dst3` }),
   ]);
+  assert(ids[0] !== ids[1], `ジョブIDが重複: ${ids}`);
   await waitFor(() => js("window.__done >= 2"), 60_000, "2つの同期ジョブの完了");
   for (const d of ["dst2", "dst3"]) {
     const files = await invoke("list_path", { remote: "local", path: `${BASE}/${d}` });

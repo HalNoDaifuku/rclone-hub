@@ -1,9 +1,14 @@
 //! デスクトップ版: rclone の実行ファイルをサブプロセスとして都度呼び出す。
 
 use crate::types::RcloneFile;
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 
 /// マウント中のプロセスを管理するための状態
@@ -54,37 +59,228 @@ pub fn list_path(remote: String, path: String) -> Result<Vec<RcloneFile>, String
     serde_json::from_slice(&output.stdout).map_err(|e| format!("JSON解析に失敗しました: {e}"))
 }
 
-/// `rclone sync` を実行し、進捗をイベントとしてフロントに逐次送信する
-#[tauri::command]
-pub fn start_sync(app: AppHandle, source: String, dest: String) -> Result<(), String> {
-    let mut child = Command::new("rclone")
-        .args([
-            "sync",
-            &source,
-            &dest,
-            "--use-json-log",
-            "--stats",
-            "1s",
-            "-v",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("同期の開始に失敗しました: {e}"))?;
+// ---- 同期ジョブ ----
+//
+// 同じコマンド(同じ同期元/同期先)でも、何個でも同時に実行できる。
+// 各ジョブは固有のIDを持ち、フロントはIDごとに進捗を表示・停止できる。
+// watch=true の場合は同期元(ローカルフォルダ)の変更を検知して自動で再同期する。
 
-    // rcloneのログはstderrに出ることが多いので両方読む
-    if let Some(stderr) = child.stderr.take() {
-        let app_handle = app.clone();
-        std::thread::spawn(move || {
-            let reader = BufReader::new(stderr);
-            for line in reader.lines().flatten() {
-                let _ = app_handle.emit("sync-progress", line);
-            }
-            let _ = app_handle.emit("sync-finished", "done");
-        });
+struct SyncJob {
+    stop: Arc<AtomicBool>,
+    child: Arc<Mutex<Option<Child>>>,
+}
+
+#[derive(Default)]
+pub struct JobState {
+    next_id: AtomicU32,
+    jobs: Mutex<HashMap<u32, SyncJob>>,
+}
+
+fn emit_state(app: &AppHandle, id: u32, state: &str) {
+    let _ = app.emit("sync-state", json!({ "id": id, "state": state }));
+}
+
+fn emit_line(app: &AppHandle, id: u32, kind: &str, line: String) {
+    let _ = app.emit("sync-progress", json!({ "id": id, "kind": kind, "line": line }));
+}
+
+/// rclone の --use-json-log の1行を、人が読める(kind, 文字列)に変換する
+fn format_log_line(raw: &str) -> Option<(&'static str, String)> {
+    let Ok(v) = serde_json::from_str::<Value>(raw) else {
+        let t = raw.trim();
+        return if t.is_empty() { None } else { Some(("log", t.to_string())) };
+    };
+    if let Some(st) = v.get("stats") {
+        let num = |k: &str| st.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+        let mb = |x: f64| x / 1_048_576.0;
+        return Some((
+            "stats",
+            format!(
+                "{:.1} / {:.1} MB ・ {} / {} ファイル ・ {:.1} MB/s",
+                mb(num("bytes")),
+                mb(num("totalBytes")),
+                num("transfers") as i64,
+                num("totalTransfers") as i64,
+                mb(num("speed")),
+            ),
+        ));
     }
+    let msg = v.get("msg").and_then(Value::as_str).unwrap_or("").trim();
+    if msg.is_empty() {
+        return None;
+    }
+    let level = v.get("level").and_then(Value::as_str).unwrap_or("info");
+    Some(("log", format!("[{level}] {msg}")))
+}
 
-    Ok(())
+/// rclone sync を1回実行して完了を待つ。成功なら true。
+fn run_sync_once(
+    app: &AppHandle,
+    id: u32,
+    source: &str,
+    dest: &str,
+    cur: &Arc<Mutex<Option<Child>>>,
+    stop: &AtomicBool,
+) -> bool {
+    let spawned = Command::new("rclone")
+        .args(["sync", source, dest, "--use-json-log", "--stats", "1s", "-v"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => {
+            emit_line(app, id, "log", format!("rcloneの実行に失敗しました: {e}"));
+            return false;
+        }
+    };
+    let stderr = child.stderr.take();
+    *cur.lock().unwrap() = Some(child);
+
+    let reader = stderr.map(|stderr| {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if let Some((kind, text)) = format_log_line(&line) {
+                    emit_line(&app, id, kind, text);
+                }
+            }
+        })
+    });
+
+    let ok = loop {
+        {
+            let mut guard = cur.lock().unwrap();
+            if let Some(child) = guard.as_mut() {
+                if stop.load(Ordering::SeqCst) {
+                    let _ = child.kill();
+                }
+                match child.try_wait() {
+                    Ok(Some(status)) => break status.success(),
+                    Ok(None) => {}
+                    Err(_) => break false,
+                }
+            } else {
+                break false;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    *cur.lock().unwrap() = None;
+    if let Some(r) = reader {
+        let _ = r.join();
+    }
+    ok && !stop.load(Ordering::SeqCst)
+}
+
+fn run_job(app: AppHandle, id: u32, source: String, dest: String, watch: bool, job: SyncJobHandle) {
+    let SyncJobHandle { stop, child } = job;
+
+    // 変更検知の準備(同期元がローカルフォルダのときだけ可能)
+    let (tx, rx) = mpsc::channel::<()>();
+    let _watcher = if watch {
+        let tx = tx.clone();
+        let w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if let Ok(ev) = res {
+                if !matches!(ev.kind, notify::EventKind::Access(_)) {
+                    let _ = tx.send(());
+                }
+            }
+        })
+        .and_then(|mut w| {
+            notify::Watcher::watch(&mut w, Path::new(&source), notify::RecursiveMode::Recursive)?;
+            Ok(w)
+        });
+        match w {
+            Ok(w) => Some(w),
+            Err(e) => {
+                emit_line(&app, id, "log", format!("フォルダの監視を開始できません: {e}"));
+                emit_state(&app, id, "failed");
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
+    loop {
+        emit_state(&app, id, "running");
+        let ok = run_sync_once(&app, id, &source, &dest, &child, &stop);
+        if stop.load(Ordering::SeqCst) {
+            emit_state(&app, id, "stopped");
+            return;
+        }
+        if !watch {
+            emit_state(&app, id, if ok { "done" } else { "failed" });
+            return;
+        }
+        emit_state(&app, id, if ok { "idle" } else { "idle-error" });
+
+        // 次の変更を待つ。変更が落ち着く(2秒間静かになる)まで待ってから同期する
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                emit_state(&app, id, "stopped");
+                return;
+            }
+            if rx.recv_timeout(Duration::from_millis(500)).is_ok() {
+                while rx.recv_timeout(Duration::from_secs(2)).is_ok() {}
+                break;
+            }
+        }
+    }
+}
+
+struct SyncJobHandle {
+    stop: Arc<AtomicBool>,
+    child: Arc<Mutex<Option<Child>>>,
+}
+
+/// 同期ジョブを開始してIDを返す。同じ内容のジョブを複数同時に起動してもよい。
+#[tauri::command]
+pub fn start_sync(
+    app: AppHandle,
+    state: State<Arc<JobState>>,
+    source: String,
+    dest: String,
+    watch: Option<bool>,
+) -> Result<u32, String> {
+    let watch = watch.unwrap_or(false);
+    if watch && !Path::new(&source).is_dir() {
+        return Err("変更検知は、同期元がこのパソコン上の既存フォルダのときだけ使えます".to_string());
+    }
+    let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+    let stop = Arc::new(AtomicBool::new(false));
+    let child = Arc::new(Mutex::new(None));
+    state
+        .jobs
+        .lock()
+        .map_err(|_| "内部状態のロックに失敗しました".to_string())?
+        .insert(id, SyncJob { stop: stop.clone(), child: child.clone() });
+
+    let jobs = state.inner().clone();
+    std::thread::spawn(move || {
+        run_job(app, id, source, dest, watch, SyncJobHandle { stop, child });
+        if let Ok(mut m) = jobs.jobs.lock() {
+            m.remove(&id);
+        }
+    });
+    Ok(id)
+}
+
+/// 同期ジョブを停止する(実行中のrcloneも終了する)
+#[tauri::command]
+pub fn stop_sync(state: State<Arc<JobState>>, id: u32) -> Result<(), String> {
+    let m = state.jobs.lock().map_err(|_| "内部状態のロックに失敗しました".to_string())?;
+    match m.get(&id) {
+        Some(job) => {
+            job.stop.store(true, Ordering::SeqCst);
+            if let Some(c) = job.child.lock().unwrap().as_mut() {
+                let _ = c.kill();
+            }
+            Ok(())
+        }
+        None => Err("そのジョブは既に終了しています".to_string()),
+    }
 }
 
 /// `rclone mount` をバックグラウンドで起動する

@@ -19,11 +19,13 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .manage(desktop::MountState::default())
+        .manage(std::sync::Arc::new(desktop::JobState::default()))
         .invoke_handler(tauri::generate_handler![
             platform_info,
             desktop::list_remotes,
             desktop::list_path,
             desktop::start_sync,
+            desktop::stop_sync,
             desktop::start_mount,
             desktop::stop_mount,
         ]);

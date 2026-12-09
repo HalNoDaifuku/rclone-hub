@@ -8,7 +8,7 @@ use libloading::{Library, Symbol};
 use serde_json::{json, Value};
 use std::ffi::{c_char, c_int, CStr, CString};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -32,6 +32,7 @@ struct Rclone {
 
 static RCLONE: OnceLock<Result<Rclone, String>> = OnceLock::new();
 /// rclone が設定ファイルを読み込み済みか(読み込み後は設定の差し替えに再起動が必要)
+static NEXT_JOB: AtomicU32 = AtomicU32::new(0);
 static CONFIG_USED: AtomicBool = AtomicBool::new(false);
 
 impl Rclone {
@@ -184,7 +185,16 @@ pub fn list_path(app: AppHandle, remote: String, path: String) -> Result<Vec<Rcl
 /// 非同期ジョブとして同期を開始し、進捗を `sync-progress` イベントで通知する。
 /// ジョブは rclone 側で並列に動くので、同じ操作を複数同時に実行できる。
 #[tauri::command]
-pub fn start_sync(app: AppHandle, source: String, dest: String) -> Result<(), String> {
+pub fn start_sync(
+    app: AppHandle,
+    source: String,
+    dest: String,
+    watch: Option<bool>,
+) -> Result<u32, String> {
+    if watch == Some(true) {
+        return Err("変更検知による常時同期はモバイルでは未対応です".to_string());
+    }
+    let id = NEXT_JOB.fetch_add(1, Ordering::SeqCst) + 1;
     let rclone = load(&app)?;
     let started = rclone.call(
         "sync/sync",
@@ -196,6 +206,7 @@ pub fn start_sync(app: AppHandle, source: String, dest: String) -> Result<(), St
         .and_then(Value::as_i64)
         .ok_or_else(|| "ジョブIDを取得できませんでした".to_string())?;
 
+    let _ = app.emit("sync-state", json!({ "id": id, "state": "running" }));
     std::thread::spawn(move || {
         let group = format!("job/{job}");
         loop {
@@ -204,17 +215,15 @@ pub fn start_sync(app: AppHandle, source: String, dest: String) -> Result<(), St
             if let Ok(stats) = rclone.call("core/stats", &json!({ "group": group })) {
                 let num = |k: &str| stats.get(k).and_then(Value::as_f64).unwrap_or(0.0);
                 let mb = |v: f64| v / 1_048_576.0;
-                let _ = app.emit(
-                    "sync-progress",
-                    format!(
-                        "{:.1} / {:.1} MB ・ {} / {} ファイル ・ {:.1} MB/s",
-                        mb(num("bytes")),
-                        mb(num("totalBytes")),
-                        num("transfers") as i64,
-                        num("totalTransfers") as i64,
-                        mb(num("speed")),
-                    ),
+                let line = format!(
+                    "{:.1} / {:.1} MB ・ {} / {} ファイル ・ {:.1} MB/s",
+                    mb(num("bytes")),
+                    mb(num("totalBytes")),
+                    num("transfers") as i64,
+                    num("totalTransfers") as i64,
+                    mb(num("speed")),
                 );
+                let _ = app.emit("sync-progress", json!({ "id": id, "kind": "stats", "line": line }));
             }
 
             match rclone.call("job/status", &json!({ "jobid": job })) {
@@ -226,20 +235,29 @@ pub fn start_sync(app: AppHandle, source: String, dest: String) -> Result<(), St
                                 .get("error")
                                 .and_then(Value::as_str)
                                 .unwrap_or("不明なエラー");
-                            let _ = app.emit("sync-progress", format!("エラー: {err}"));
+                            let _ = app.emit(
+                                "sync-progress",
+                                json!({ "id": id, "kind": "log", "line": format!("エラー: {err}") }),
+                            );
                         }
-                        let _ = app.emit("sync-finished", "done");
+                        let _ = app.emit(
+                            "sync-state",
+                            json!({ "id": id, "state": if ok { "done" } else { "failed" } }),
+                        );
                         break;
                     }
                 }
                 Err(e) => {
-                    let _ = app.emit("sync-progress", format!("エラー: {e}"));
-                    let _ = app.emit("sync-finished", "done");
+                    let _ = app.emit(
+                        "sync-progress",
+                        json!({ "id": id, "kind": "log", "line": format!("エラー: {e}") }),
+                    );
+                    let _ = app.emit("sync-state", json!({ "id": id, "state": "failed" }));
                     break;
                 }
             }
         }
     });
 
-    Ok(())
+    Ok(id)
 }

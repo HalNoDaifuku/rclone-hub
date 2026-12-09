@@ -101,29 +101,116 @@ $("remote-select").addEventListener("change", () => {
   $("path-input").value = "";
 });
 
-// --- 同期 ---
-const syncLog = $("sync-log");
-listen("sync-progress", (event) => {
-  syncLog.textContent += event.payload + "\n";
-  syncLog.scrollTop = syncLog.scrollHeight;
+// --- 同期(ジョブごとにカードを表示。同じ内容のジョブも同時に複数実行できる) ---
+const jobs = new Map(); // id -> { card, log, progress, state, stopBtn }
+const STATE_LABEL = {
+  running: "同期中",
+  idle: "変更を監視中",
+  "idle-error": "変更を監視中(前回の同期でエラー)",
+  done: "同期完了",
+  failed: "失敗",
+  stopped: "停止しました",
+};
+const ACTIVE_STATES = ["running", "idle", "idle-error"];
+
+function addLog(job, text) {
+  job.log.textContent += text + "\n";
+  job.log.scrollTop = job.log.scrollHeight;
+}
+
+function createJobCard(id, title, watch) {
+  const card = document.createElement("div");
+  card.className = "job-card";
+  card.dataset.jobId = String(id);
+
+  const head = document.createElement("div");
+  head.className = "job-head";
+  const name = document.createElement("span");
+  name.className = "job-title";
+  name.textContent = `#${id} ${title}${watch ? "(変更検知)" : ""}`;
+  const state = document.createElement("span");
+  state.className = "job-state";
+  const stopBtn = document.createElement("button");
+  stopBtn.className = "job-stop desktop-only";
+  stopBtn.textContent = "停止";
+  const closeBtn = document.createElement("button");
+  closeBtn.className = "job-close";
+  closeBtn.textContent = "閉じる";
+  closeBtn.hidden = true;
+  head.append(name, state, stopBtn, closeBtn);
+
+  const progress = document.createElement("div");
+  progress.className = "job-progress";
+  const log = document.createElement("pre");
+  log.className = "log-box";
+  card.append(head, progress, log);
+  $("job-list").prepend(card);
+
+  const job = { card, log, progress, stateEl: state, stopBtn, closeBtn, state: "running" };
+  stopBtn.addEventListener("click", async () => {
+    stopBtn.disabled = true;
+    try {
+      await invoke("stop_sync", { id });
+    } catch (e) {
+      addLog(job, `停止できませんでした: ${e}`);
+    }
+  });
+  closeBtn.addEventListener("click", () => {
+    card.remove();
+    jobs.delete(id);
+  });
+  jobs.set(id, job);
+  return job;
+}
+
+function setJobState(job, state) {
+  job.state = state;
+  job.stateEl.textContent = STATE_LABEL[state] ?? state;
+  job.card.dataset.state = state;
+  const active = ACTIVE_STATES.includes(state);
+  job.stopBtn.hidden = !active;
+  job.closeBtn.hidden = active;
+  if (!active) job.progress.textContent = "";
+}
+
+// イベントはジョブ作成より先に届くことがあるので、カードが無ければ作る
+function jobFor(id) {
+  return jobs.get(id) ?? createJobCard(id, "", false);
+}
+
+listen("sync-progress", ({ payload }) => {
+  const job = jobFor(payload.id);
+  if (payload.kind === "stats") {
+    job.progress.textContent = payload.line;
+  } else {
+    addLog(job, payload.line);
+  }
 });
-listen("sync-finished", () => {
-  syncLog.textContent += "--- 同期完了 ---\n";
-  syncLog.scrollTop = syncLog.scrollHeight;
+listen("sync-state", ({ payload }) => {
+  const job = jobFor(payload.id);
+  setJobState(job, payload.state);
+  if (!ACTIVE_STATES.includes(payload.state)) {
+    addLog(job, `--- ${STATE_LABEL[payload.state] ?? payload.state} ---`);
+  }
 });
 
 $("btn-sync").addEventListener("click", async () => {
   const source = $("sync-source").value.trim();
   const dest = $("sync-dest").value.trim();
+  const watch = $("sync-watch").checked;
+  const msg = $("sync-msg");
+  msg.textContent = "";
   if (!source || !dest) {
-    syncLog.textContent = "同期元と同期先を入力してください。\n";
+    msg.textContent = "同期元と同期先を入力してください。";
     return;
   }
-  syncLog.textContent = "";
   try {
-    await invoke("start_sync", { source, dest });
+    const id = await invoke("start_sync", { source, dest, watch });
+    const job = jobFor(id);
+    // 先にイベントでカードが作られていた場合に備えて、題名を設定する
+    job.card.querySelector(".job-title").textContent = `#${id} ${source} → ${dest}${watch ? "(変更検知)" : ""}`;
   } catch (e) {
-    syncLog.textContent += `エラー: ${e}\n`;
+    msg.textContent = `エラー: ${e}`;
   }
 });
 

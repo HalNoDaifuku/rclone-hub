@@ -48,7 +48,12 @@
           <input id="sync-dest" type="text" placeholder="同期先 (例: remote:path または /local/path)" />
           <button id="btn-sync">同期開始</button>
         </div>
-        <pre id="sync-log" class="log-box"></pre>
+        <label class="row desktop-only watch-opt">
+          <input id="sync-watch" type="checkbox" />
+          同期元の変更を検知して自動で同期し続ける(同期元がこのパソコンのフォルダのとき)
+        </label>
+        <p id="sync-msg" class="note"></p>
+        <div id="job-list"></div>
       </section>
 
       <!-- マウント画面(デスクトップのみ) -->
