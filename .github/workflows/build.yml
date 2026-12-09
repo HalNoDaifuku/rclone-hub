@@ -32,6 +32,8 @@ permissions:
 env:
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: sccache
 
 jobs:
   plan:
@@ -90,16 +92,18 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          cache-on-failure: true
+      # sccache: rustcの出力をGitHub Actionsのキャッシュに保存して再利用する
+      - uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Install frontend tooling
         run: npm install
 
       - name: Build
         run: npx tauri build --bundles "${{ matrix.bundles }}"
+
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats
 
       # ポータブル版: インストール不要の単体exe(実行にはWebView2が必要。Win10/11は標準搭載)
       - name: Collect portable exe (Windows)
