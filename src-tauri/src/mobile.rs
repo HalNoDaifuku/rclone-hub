@@ -1,9 +1,11 @@
 //! モバイル版(Android): rclone を共有ライブラリ(librclone.so)として読み込み、
 //! rc API(`RcloneRPC`)を直接呼び出す。実行ファイルの起動は行わない。
 //!
-//! librclone.so は CI で Go からクロスビルドし、APK の jniLibs に同梱する。
+//! Android: librclone.so を CI で Go からクロスビルドし、APK の jniLibs に同梱して dlopen する。
+//! iOS: Go の c-archive (librclone.a) を静的にリンクする(iOSは動的ロードが使えない)。
 
 use crate::types::RcloneFile;
+#[cfg(target_os = "android")]
 use libloading::{Library, Symbol};
 use serde_json::{json, Value};
 use std::ffi::{c_char, c_int, CStr, CString};
@@ -23,8 +25,20 @@ struct RpcResult {
 type RpcFn = unsafe extern "C" fn(*const c_char, *const c_char) -> RpcResult;
 type FreeFn = unsafe extern "C" fn(*mut c_char);
 
+#[cfg(target_os = "ios")]
+mod ffi {
+    use super::RpcResult;
+    use std::ffi::c_char;
+    extern "C" {
+        pub fn RcloneInitialize();
+        pub fn RcloneRPC(method: *const c_char, input: *const c_char) -> RpcResult;
+        pub fn RcloneFreeString(s: *mut c_char);
+    }
+}
+
 struct Rclone {
-    /// ライブラリをアンロードしないよう保持する
+    /// ライブラリをアンロードしないよう保持する(Androidのみ)
+    #[cfg(target_os = "android")]
     _lib: Library,
     rpc: RpcFn,
     free: FreeFn,
@@ -90,11 +104,19 @@ fn init(app: &AppHandle) -> Result<Rclone, String> {
     let _ = std::fs::create_dir_all(&cache);
     let _ = std::fs::create_dir_all(&tmp);
 
-    // Android には HOME などが無いので、アプリ専用フォルダを指す
+    // モバイルには HOME などが無いので、アプリ専用フォルダを指す
     std::env::set_var("HOME", &dir);
     std::env::set_var("XDG_CACHE_HOME", &cache);
     std::env::set_var("TMPDIR", &tmp);
 
+    let rclone = load_backend()?;
+    // 設定ファイルの場所を指定する(読み込み自体は最初のrc呼び出し時に行われる)
+    rclone.call("config/setpath", &json!({ "path": conf.to_string_lossy() }))?;
+    Ok(rclone)
+}
+
+#[cfg(target_os = "android")]
+fn load_backend() -> Result<Rclone, String> {
     // SAFETY: 外部ライブラリの読み込みと、そのエクスポート関数の取得。
     // シグネチャは librclone/librclone.go の //export 宣言と一致させている。
     unsafe {
@@ -110,15 +132,18 @@ fn init(app: &AppHandle) -> Result<Rclone, String> {
             .get::<FreeFn>(b"RcloneFreeString\0")
             .map_err(|e| format!("RcloneFreeString が見つかりません: {e}"))?;
         initialize();
-        let rclone = Rclone {
-            _lib: lib,
-            rpc,
-            free,
-        };
-        // 設定ファイルの場所を指定する(読み込み自体は最初のrc呼び出し時に行われる)
-        rclone.call("config/setpath", &json!({ "path": conf.to_string_lossy() }))?;
-        Ok(rclone)
+        Ok(Rclone { _lib: lib, rpc, free })
     }
+}
+
+#[cfg(target_os = "ios")]
+fn load_backend() -> Result<Rclone, String> {
+    // SAFETY: 静的リンクした librclone.a の関数。
+    unsafe { ffi::RcloneInitialize() };
+    Ok(Rclone {
+        rpc: ffi::RcloneRPC,
+        free: ffi::RcloneFreeString,
+    })
 }
 
 /// 設定ファイル(rclone.conf)の有無を返す。ライブラリは初期化しない。

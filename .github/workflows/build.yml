@@ -21,6 +21,10 @@ on:
         description: "Android (APK) をビルド"
         type: boolean
         default: true
+      ios:
+        description: "iOS (署名なしIPA) をビルド"
+        type: boolean
+        default: true
   push:
     branches: [main]
     paths-ignore:
@@ -51,6 +55,7 @@ jobs:
       matrix: ${{ steps.m.outputs.matrix }}
       any: ${{ steps.m.outputs.any }}
       android: ${{ steps.m.outputs.android }}
+      ios: ${{ steps.m.outputs.ios }}
     steps:
       - id: m
         shell: bash
@@ -60,6 +65,7 @@ jobs:
           WIN: ${{ inputs.windows }}
           MAC: ${{ inputs.macos }}
           AND: ${{ inputs.android }}
+          IOS: ${{ inputs.ios }}
         run: |
           set -euo pipefail
           # 手動実行のときだけチェックボックスを見る。pushのときは全OS。
@@ -73,6 +79,7 @@ jobs:
           echo "matrix=$m" >> "$GITHUB_OUTPUT"
           if [ "$m" = '[]' ]; then echo "any=false" >> "$GITHUB_OUTPUT"; else echo "any=true" >> "$GITHUB_OUTPUT"; fi
           if pick "$AND"; then echo "android=true" >> "$GITHUB_OUTPUT"; else echo "android=false" >> "$GITHUB_OUTPUT"; fi
+          if pick "$IOS"; then echo "ios=true" >> "$GITHUB_OUTPUT"; else echo "ios=false" >> "$GITHUB_OUTPUT"; fi
 
   build:
     name: Build (${{ matrix.name }})
@@ -297,3 +304,99 @@ jobs:
           path: e2e-report
           if-no-files-found: warn
           retention-days: 7
+
+  # iOS: rclone を Go から静的ライブラリ(librclone.a)としてビルドしてアプリに組み込み、
+  # 署名なしのIPAを作る。LiveContainer / SideStore / AltStore などで入れる用途。
+  ios:
+    name: Build (ios)
+    needs: plan
+    if: needs.plan.outputs.ios == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      RCLONE_VERSION: v1.76.0
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch rclone source
+        run: git clone --depth 1 --branch "$RCLONE_VERSION" https://github.com/rclone/rclone rclone-src
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: rclone-src/go.mod
+          cache: false
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/Library/Caches/go-build
+            ~/go/pkg/mod
+          key: go-ios-arm64-${{ env.RCLONE_VERSION }}
+
+      - name: Build librclone.a (ios arm64)
+        working-directory: rclone-src
+        run: |
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          CLANG=$(xcrun --sdk iphoneos --find clang)
+          export CGO_ENABLED=1 GOOS=ios GOARCH=arm64
+          export CC="$CLANG -arch arm64 -isysroot $SDK -miphoneos-version-min=15.0"
+          export CGO_CFLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=15.0"
+          export CGO_LDFLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=15.0"
+          mkdir -p "$GITHUB_WORKSPACE/ios-lib"
+          go build -buildmode=c-archive -trimpath -ldflags "-s -w" \
+            -o "$GITHUB_WORKSPACE/ios-lib/librclone.a" github.com/rclone/rclone/librclone
+          ls -la "$GITHUB_WORKSPACE/ios-lib"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Install frontend tooling
+        run: npm install
+
+      - name: Generate iOS project
+        run: npx tauri ios init --ci
+
+      - name: Show generated project
+        run: |
+          find src-tauri/gen/apple -maxdepth 2 | head -50
+          cat src-tauri/gen/apple/project.yml
+
+      # 署名せずにビルドする(署名はインストール時にLiveContainer/SideStore側で行われる)
+      - name: Build (unsigned)
+        env:
+          RCLONE_IOS_LIB_DIR: ${{ github.workspace }}/ios-lib
+        run: |
+          cd src-tauri/gen/apple
+          xcodebuild -project *.xcodeproj -scheme "$(ls -d *.xcodeproj | sed 's/.xcodeproj//')_iOS" \
+            -configuration release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$GITHUB_WORKSPACE/xcbuild" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        run: |
+          app=$(find xcbuild/Build/Products -maxdepth 3 -name '*.app' | head -n1)
+          echo "app: $app"
+          rm -rf Payload && mkdir Payload && cp -R "$app" Payload/
+          zip -qry rclonehub-unsigned.ipa Payload
+          ls -la rclonehub-unsigned.ipa
+
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: rclonehub-ios
+          path: rclonehub-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
