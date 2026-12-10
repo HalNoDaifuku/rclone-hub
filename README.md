@@ -1,56 +1,76 @@
 # rclonehub
 
-rcloneのCLIをサブプロセスとして呼び出す、Filen Desktop風の左サイドバーGUIです(Rust + Tauri)。
+rcloneをGUIで使うためのアプリです。Filen Desktop風の左サイドバーUIで、Windows / macOS / Linux / Android で動きます(Rust + Tauri)。
 
 > **rclonehubは非公式プロジェクトです。** rclone本体の作者・プロジェクトとは関係ありません。
 > "rclone"は、rcloneの作者であるNick Craig-Wood氏の商標です。
 
 ## 特長
-- 左サイドバーで「ブラウズ」「同期」「マウント」の3カテゴリを切り替え
-- rclone本体はCLIを都度実行する方式(rcデーモンは使わない)
-- Windows / macOS / Linux に対応(Tauri)
+- 左サイドバーで「ブラウズ」「同期」「マウント」を切り替え(スマホでは下部のタブ)
+- **同じ同期を何個でも同時に実行**できる(ジョブごとに進捗・ログ・停止ボタン)
+- **常時同期**: 同期元のフォルダの変更を検知して、自動で同期し続ける(デスクトップ)
+- デスクトップ版はrcloneをコマンドとして都度実行(rcデーモンは使わない)
+- Android版はrcloneを `librclone` としてアプリに同梱(rcloneのインストール不要)
 
-## 前提条件
-- Rust (`rustup`経由でインストール)
-- Node.js (npm)
-- `rclone`本体がPATHに通っていること(事前に`rclone config`でリモート設定済みであること)
-- Tauriのシステム依存関係(OSごと):
-  - Windows: WebView2 と Visual Studio Build Tools(「C++によるデスクトップ開発」)
-  - macOS: Xcode Command Line Tools
-  - Linux: `libwebkit2gtk-4.1-dev`, `build-essential`, `libssl-dev` など
-  - 詳細: https://tauri.app/start/prerequisites/
+## ダウンロード
+GitHub Actions の最新の実行結果(Actions タブ → Build → Artifacts)から取得できます。
 
-## セットアップ
+| 名前 | 内容 |
+|---|---|
+| `rclonehub-windows` / `rclonehub-windows-portable` | インストーラー / 単体exe(WebView2が必要) |
+| `rclonehub-macos` | dmg(Apple Silicon) |
+| `rclonehub-linux` | deb / AppImage |
+| `rclonehub-android` | APK(arm64、デバッグ署名。提供元不明アプリのインストールを許可して入れる) |
+
+署名していないため、Windows/macOSでは警告が出ることがあります。
+
+## 使い方
+### デスクトップ
+- `rclone` がPATHにあり、`rclone config` でリモートを設定済みであること
+- **ブラウズ**: リモートを選んでフォルダをたどる
+- **同期**: 同期元と同期先(`remote:path` または ローカルパス)を入力して開始。
+  「同期元の変更を検知して自動で同期し続ける」をオンにすると常時同期になる(同期元がこのパソコンのフォルダのとき)。
+  同期先は同期元と同じ内容になる(同期先だけにあるファイルは削除される)ので注意。
+- **マウント**: リモートをフォルダとしてマウント(Windowsは WinFsp、macOSは macFUSE が必要)
+
+### Android
+1. パソコンで作った `rclone.conf` を、設定タブでファイル選択または貼り付けして取り込む
+   (パスワードやトークンが含まれるので取り扱いに注意)
+2. ブラウズ・同期が使える。マウントと常時同期はAndroid版では未対応
+
+## 他のアプリとの違い
+- rclone-ui / RClone-Manager: 同じコマンドを複数同時に実行できない
+- RcloneBrowser: 常時同期がない
+- rclone-ui のスマホアプリは、パソコン上のrcloneを遠隔操作する方式。rclonehubのAndroid版は単体で動く
+
+## 開発
 ```bash
 npm install
 npm run dev     # 開発モードで起動
-npm run build   # 本番ビルド(各OS向けバイナリを生成)
+npm run build   # 本番ビルド
 ```
+前提: Rust、Node.js、Tauriのシステム依存関係(https://tauri.app/start/prerequisites/ 、Windowsは「C++によるデスクトップ開発」)。
+ローカルでビルドしなくても、GitHub Actionsがpushのたびに全OSをビルドします。
+
+### 自動テスト(CI)
+- Linux: 実際のrcloneを使った同期ジョブのテスト(同時実行・変更検知・停止)
+- Android: エミュレーターでAPKを起動し、設定取り込み・HTTPSリモート・ブラウズ・同期・並列同期を画面操作で確認
 
 ## 構成
 ```
 rclone-hub/
 ├── src/                  # フロントエンド(Vanilla JS、バンドラーなし)
-│   ├── index.html
-│   ├── main.js
-│   └── styles.css
-└── src-tauri/            # Rustバックエンド
-    ├── Cargo.toml
-    ├── build.rs
-    ├── tauri.conf.json
-    └── src/
-        ├── main.rs       # エントリポイント、コマンド登録
-        └── rclone.rs     # rclone CLI呼び出しロジック
+├── src-tauri/src/
+│   ├── lib.rs            # エントリポイント、コマンド登録
+│   ├── desktop.rs        # デスクトップ: rclone CLI呼び出し、同期ジョブ管理
+│   ├── mobile.rs         # モバイル: librclone をロードして呼び出し
+│   └── types.rs
+├── tools/android-e2e.mjs # Androidエミュレーター上のE2Eテスト
+└── .github/workflows/build.yml
 ```
 
-## 実装済みの機能(MVP)
-- **ブラウズ**: `rclone listremotes` / `rclone lsjson` でリモートとファイル一覧を取得
-- **同期**: `rclone sync --use-json-log` を実行し、ログをイベントでリアルタイム表示
-- **マウント**: `rclone mount` をバックグラウンド起動し、プロセスを管理してアンマウント可能
-
-## 今後の拡張候補
-- 同じコマンドの複数同時実行(ジョブ管理)
-- 常時同期(バックグラウンドで継続するsync)
-- 進捗のパーセンテージ表示
-- リモート追加/編集UI(`rclone config create`のラップ)
-- 同期プロファイルの保存・スケジュール実行
+## 今後の予定
+- Windows / macOS でも同期ジョブのテスト
+- Androidのリリースビルドと署名、Intel Mac向けビルド
+- iOS(署名なしIPA + AltStore/SideStore)
+- リモート追加/編集UI、同期プロファイルの保存、スケジュール実行

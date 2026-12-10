@@ -1,7 +1,7 @@
 name: Build
 
-# private リポジトリの無料枠を守るため、自動実行は「vタグのpush」と「手動実行」のみ。
-# 通常のpushやPRでは動きません。
+# publicリポジトリなので、mainへのpush・vタグのpush・手動実行で動きます。
+# (READMEなどMarkdownだけの変更では動きません)
 on:
   workflow_dispatch:
     inputs:
@@ -22,6 +22,9 @@ on:
         type: boolean
         default: true
   push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
     tags:
       - "v*"
 
@@ -59,7 +62,7 @@ jobs:
           AND: ${{ inputs.android }}
         run: |
           set -euo pipefail
-          # 手動実行のときだけチェックボックスを見る。タグpushのときは全OS。
+          # 手動実行のときだけチェックボックスを見る。pushのときは全OS。
           pick() { [ "$EVENT" != "workflow_dispatch" ] || [ "$1" = "true" ]; }
           m='[]'
           add() { m=$(jq -c --argjson i "$1" '. + [$i]' <<<"$m"); }
