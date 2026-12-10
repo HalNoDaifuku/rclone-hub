@@ -409,6 +409,18 @@ jobs:
           zip -qry rclonehub-unsigned.ipa Payload
           ls -la rclonehub-unsigned.ipa
 
+      # IPAの中身を簡単に検査する(rcloneが組み込まれていること・未署名であること)
+      - name: Verify IPA
+        run: |
+          rm -rf ipa-check && mkdir ipa-check && unzip -q rclonehub-unsigned.ipa -d ipa-check
+          bin=$(find ipa-check/Payload -maxdepth 2 -type f -perm +111 -name 'rclonehub' | head -n1)
+          echo "binary: $bin"; file "$bin"
+          nm "$bin" | grep -E "RcloneRPC|RcloneInitialize" | head
+          nm "$bin" | grep -q "RcloneRPC"
+          codesign -dv "$bin" 2>&1 | head -3 || true
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" ipa-check/Payload/*.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" ipa-check/Payload/*.app/Info.plist
+
       - name: sccache stats
         if: always()
         run: sccache --show-stats
