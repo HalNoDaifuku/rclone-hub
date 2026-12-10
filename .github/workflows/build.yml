@@ -415,8 +415,11 @@ jobs:
           rm -rf ipa-check && mkdir ipa-check && unzip -q rclonehub-unsigned.ipa -d ipa-check
           bin=$(find ipa-check/Payload -maxdepth 2 -type f -perm +111 -name 'rclonehub' | head -n1)
           echo "binary: $bin"; file "$bin"
-          nm "$bin" | grep -E "RcloneRPC|RcloneInitialize" | head
-          nm "$bin" | grep -q "RcloneRPC"
+          ls -la "$bin"
+          # 製品版はシンボルが削られるため、rclone(Go)のコードが入っているかを文字列で確認する
+          n=$(strings "$bin" | grep -c "github.com/rclone/rclone" || true)
+          echo "rclone references: $n"
+          test "$n" -gt 100
           codesign -dv "$bin" 2>&1 | head -3 || true
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" ipa-check/Payload/*.app/Info.plist
           /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" ipa-check/Payload/*.app/Info.plist
