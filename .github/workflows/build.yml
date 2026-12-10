@@ -342,10 +342,10 @@ jobs:
           export CC="$CLANG -arch arm64 -isysroot $SDK -miphoneos-version-min=15.0"
           export CGO_CFLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=15.0"
           export CGO_LDFLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=15.0"
-          mkdir -p "$GITHUB_WORKSPACE/ios-lib"
+          mkdir -p "$GITHUB_WORKSPACE/src-tauri/ios-lib"
           go build -buildmode=c-archive -trimpath -ldflags "-s -w" \
-            -o "$GITHUB_WORKSPACE/ios-lib/librclone.a" github.com/rclone/rclone/librclone
-          ls -la "$GITHUB_WORKSPACE/ios-lib"
+            -o "$GITHUB_WORKSPACE/src-tauri/ios-lib/librclone.a" github.com/rclone/rclone/librclone
+          ls -la "$GITHUB_WORKSPACE/src-tauri/ios-lib"
 
       - uses: actions/setup-node@v7
         with:
@@ -373,7 +373,6 @@ jobs:
       # 最後の「IPA書き出し」は署名が無くて失敗するが、その前にできる .xcarchive を使う。
       - name: Build (unsigned archive)
         env:
-          RCLONE_IOS_LIB_DIR: ${{ github.workspace }}/ios-lib
           APPLE_DEVELOPMENT_TEAM: "0000000000"
         run: |
           # プロジェクト設定で署名を無効にし、Goライブラリが必要とするシステムライブラリを追加して再生成する
