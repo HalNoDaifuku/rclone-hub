@@ -368,21 +368,28 @@ jobs:
           find src-tauri/gen/apple -maxdepth 2 | head -50
           cat src-tauri/gen/apple/project.yml
 
-      # 署名せずにビルドする(署名はインストール時にLiveContainer/SideStore側で行われる)
-      - name: Build (unsigned)
+      # 署名せずにビルドする(署名はインストール時にLiveContainer/SideStore側で行われる)。
+      # tauri ios build がxcodebuildを起動するので、XCODE_XCCONFIG_FILE で署名を無効にする。
+      # 最後の「IPA書き出し」は署名が無くて失敗するが、その前にできる .xcarchive を使う。
+      - name: Build (unsigned archive)
         env:
           RCLONE_IOS_LIB_DIR: ${{ github.workspace }}/ios-lib
+          APPLE_DEVELOPMENT_TEAM: "0000000000"
         run: |
-          cd src-tauri/gen/apple
-          xcodebuild -project *.xcodeproj -scheme "$(ls -d *.xcodeproj | sed 's/.xcodeproj//')_iOS" \
-            -configuration release -sdk iphoneos -destination 'generic/platform=iOS' \
-            -derivedDataPath "$GITHUB_WORKSPACE/xcbuild" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build
+          cat > "$RUNNER_TEMP/nosign.xcconfig" <<'EOF'
+          CODE_SIGNING_ALLOWED = NO
+          CODE_SIGNING_REQUIRED = NO
+          CODE_SIGN_IDENTITY =
+          EOF
+          export XCODE_XCCONFIG_FILE="$RUNNER_TEMP/nosign.xcconfig"
+          npx tauri ios build --ci --target aarch64 || echo "(tauri ios build は終了コード $? — アーカイブの有無で判断します)"
+          find src-tauri/gen/apple -name '*.xcarchive' -maxdepth 3
 
       - name: Package IPA
         run: |
-          app=$(find xcbuild/Build/Products -maxdepth 3 -name '*.app' | head -n1)
+          archive=$(find src-tauri/gen/apple -name '*.xcarchive' -maxdepth 3 | head -n1)
+          test -n "$archive"
+          app=$(find "$archive/Products/Applications" -maxdepth 1 -name '*.app' | head -n1)
           echo "app: $app"
           rm -rf Payload && mkdir Payload && cp -R "$app" Payload/
           zip -qry rclonehub-unsigned.ipa Payload
