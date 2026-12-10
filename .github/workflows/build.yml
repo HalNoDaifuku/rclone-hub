@@ -381,14 +381,18 @@ jobs:
           python3 - <<'PY'
           p = "project.yml"
           s = open(p).read()
-          marker = "         ENABLE_BITCODE: false\n"
-          assert marker in s
-          s = s.replace(marker, marker +
-              "         CODE_SIGNING_ALLOWED: NO\n"
-              "         CODE_SIGNING_REQUIRED: NO\n"
-              "         CODE_SIGN_IDENTITY: \"\"\n"
-              "         CODE_SIGN_STYLE: Manual\n"
-              "         OTHER_LDFLAGS: \"$(inherited) -lresolv -framework CoreFoundation -framework Security\"\n", 1)
+          import re
+          m = re.search(r"^([ \t]*)ENABLE_BITCODE: false[ \t]*\n", s, re.M)
+          assert m, "ENABLE_BITCODE が project.yml に見つかりません"
+          ind = m.group(1)
+          extra = [
+              "CODE_SIGNING_ALLOWED: NO",
+              "CODE_SIGNING_REQUIRED: NO",
+              'CODE_SIGN_IDENTITY: ""',
+              "CODE_SIGN_STYLE: Manual",
+              'OTHER_LDFLAGS: "$(inherited) -lresolv -framework CoreFoundation -framework Security"',
+          ]
+          s = s[:m.end()] + "".join(ind + e + "\n" for e in extra) + s[m.end():]
           open(p, "w").write(s)
           PY
           xcodegen generate
