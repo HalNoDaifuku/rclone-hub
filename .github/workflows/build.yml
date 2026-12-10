@@ -113,13 +113,17 @@ jobs:
 
       # 同期ジョブ(同時実行・変更検知・停止)を本物のrcloneで検証する
       - name: Install rclone (for tests)
-        if: matrix.name == 'linux'
         run: |
-          curl -fsSL https://rclone.org/install.sh | sudo bash
-          rclone version
+          case "${{ matrix.name }}" in
+            linux) curl -fsSL https://rclone.org/install.sh | sudo bash ;;
+            macos) brew install rclone ;;
+            windows) choco install rclone -y --no-progress; echo "C:\\ProgramData\\chocolatey\\bin" >> "$GITHUB_PATH" ;;
+          esac
+
+      - name: rclone version
+        run: rclone version
 
       - name: Test sync jobs
-        if: matrix.name == 'linux'
         working-directory: src-tauri
         run: cargo test --lib -- --test-threads=1 --nocapture
 
