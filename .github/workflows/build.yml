@@ -376,12 +376,23 @@ jobs:
           RCLONE_IOS_LIB_DIR: ${{ github.workspace }}/ios-lib
           APPLE_DEVELOPMENT_TEAM: "0000000000"
         run: |
-          cat > "$RUNNER_TEMP/nosign.xcconfig" <<'EOF'
-          CODE_SIGNING_ALLOWED = NO
-          CODE_SIGNING_REQUIRED = NO
-          CODE_SIGN_IDENTITY =
-          EOF
-          export XCODE_XCCONFIG_FILE="$RUNNER_TEMP/nosign.xcconfig"
+          # プロジェクト設定で署名を無効にし、Goライブラリが必要とするシステムライブラリを追加して再生成する
+          cd src-tauri/gen/apple
+          python3 - <<'PY'
+          p = "project.yml"
+          s = open(p).read()
+          marker = "         ENABLE_BITCODE: false\n"
+          assert marker in s
+          s = s.replace(marker, marker +
+              "         CODE_SIGNING_ALLOWED: NO\n"
+              "         CODE_SIGNING_REQUIRED: NO\n"
+              "         CODE_SIGN_IDENTITY: \"\"\n"
+              "         CODE_SIGN_STYLE: Manual\n"
+              "         OTHER_LDFLAGS: \"$(inherited) -lresolv -framework CoreFoundation -framework Security\"\n", 1)
+          open(p, "w").write(s)
+          PY
+          xcodegen generate
+          cd ../../..
           npx tauri ios build --ci --target aarch64 || echo "(tauri ios build は終了コード $? — アーカイブの有無で判断します)"
           find src-tauri/gen/apple -name '*.xcarchive' -maxdepth 3
 
