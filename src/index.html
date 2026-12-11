@@ -12,7 +12,7 @@
     <nav class="sidebar">
       <div class="brand">rclonehub</div>
       <button class="nav-item active" data-view="browse"><span class="ico">📁</span><span>ブラウズ</span></button>
-      <button class="nav-item" data-view="sync"><span class="ico">🔄</span><span>同期</span></button>
+      <button class="nav-item desktop-only" data-view="sync"><span class="ico">🔄</span><span>同期</span></button>
       <button class="nav-item desktop-only" data-view="mount"><span class="ico">💾</span><span>マウント</span></button>
       <button class="nav-item mobile-only" data-view="settings"><span class="ico">⚙️</span><span>設定</span></button>
     </nav>
@@ -38,7 +38,7 @@
       </section>
 
       <!-- 同期画面 -->
-      <section id="view-sync" class="view">
+      <section id="view-sync" class="view desktop-only">
         <h1>同期(Sync)</h1>
         <p class="note">同期先は同期元と同じ内容になります(同期先にだけあるファイルは削除されます)。</p>
         <div class="row">

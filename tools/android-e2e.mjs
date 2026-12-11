@@ -173,17 +173,11 @@ await step("ブラウズ: フォルダの中身が表示される", async () => 
   shot("03-browse");
 });
 
-await step("同期: 画面から実行して完了する", async () => {
-  await js(`(() => {
-    document.querySelector('[data-view=sync]').click();
-    document.getElementById('sync-source').value = ${JSON.stringify(`${BASE}/src`)};
-    document.getElementById('sync-dest').value = ${JSON.stringify(`${BASE}/dst1`)};
-    document.getElementById('btn-sync').click();
-  })()`);
-  await waitFor(async () => (await text("job-list")).includes("同期完了"), 60_000, "同期完了の表示");
-  const files = await invoke("list_path", { remote: "local", path: `${BASE}/dst1` });
-  assert(files.some((f) => f.Name === "a.txt" && f.Size === 6), `同期先に a.txt(6バイト)が無い: ${JSON.stringify(files)}`);
-  shot("04-sync");
+await step("スマホでは同期タブが表示されない", async () => {
+  const hidden = await js(
+    `getComputedStyle(document.querySelector('[data-view=sync]')).display === 'none'`,
+  );
+  assert(hidden, "同期タブがモバイルで表示されている");
 });
 
 await step("同じ同期を同時に2つ実行できる(並列ジョブ)", async () => {
