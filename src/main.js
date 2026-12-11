@@ -13,31 +13,109 @@ function showView(name) {
 }
 navItems.forEach((btn) => btn.addEventListener("click", () => showView(btn.dataset.view)));
 
-// --- リモート一覧の読み込み(ブラウズ/マウントの<select>に反映) ---
+// --- リモートの種類ごとのアイコン(公式ロゴではなく、色つきの簡易アイコン) ---
+const REMOTE_ICONS = {
+  local: ["💻", "#6b7280"],
+  drive: ["▲", "#34a853"],
+  "google cloud storage": ["☁", "#4285f4"],
+  gphotos: ["✿", "#ea4335"],
+  onedrive: ["☁", "#0078d4"],
+  sharepoint: ["S", "#038387"],
+  dropbox: ["◆", "#0061ff"],
+  box: ["□", "#0061d5"],
+  s3: ["🪣", "#e8912d"],
+  b2: ["B", "#d9232e"],
+  azureblob: ["☁", "#0089d6"],
+  sftp: ["🔐", "#374151"],
+  ftp: ["📡", "#4b5563"],
+  webdav: ["🌐", "#2563eb"],
+  http: ["🌐", "#2563eb"],
+  smb: ["🖧", "#475569"],
+  crypt: ["🔒", "#7c3aed"],
+  alias: ["↪", "#64748b"],
+  union: ["⧉", "#64748b"],
+  mega: ["M", "#d9272e"],
+  pcloud: ["p", "#17bed0"],
+  filen: ["F", "#0b84ff"],
+  protondrive: ["P", "#6d4aff"],
+  koofr: ["K", "#1f8fff"],
+  jottacloud: ["J", "#00b4ff"],
+};
+
+function remoteIcon(type, small = false) {
+  const [glyph, color] = REMOTE_ICONS[type] ?? ["☁", "#8892b0"];
+  const el = document.createElement("span");
+  el.className = "remote-icon" + (small ? " small" : "");
+  el.style.background = color;
+  el.textContent = glyph;
+  return el;
+}
+
+let remoteList = []; // [{ name, type }]
+
+// --- リモート一覧の読み込み(ブラウズのカード/マウントの<select>/フォルダ選択に反映) ---
 async function loadRemotes() {
   try {
-    const remotes = await invoke("list_remotes");
+    remoteList = await invoke("list_remotes_info");
     for (const sel of [$("remote-select"), $("mount-remote-select")]) {
       sel.innerHTML = "";
-      for (const r of remotes) {
+      for (const r of remoteList) {
         const opt = document.createElement("option");
-        opt.value = r;
-        opt.textContent = r;
+        opt.value = r.name;
+        opt.textContent = r.name;
         sel.appendChild(opt);
       }
     }
-    return remotes;
+    renderRemoteGrid();
+    return remoteList.map((r) => r.name);
   } catch (e) {
     console.error("リモート一覧の取得に失敗:", e);
+    $("remote-grid").textContent = `リモート一覧の取得に失敗しました: ${e}`;
     return [];
   }
+}
+
+function renderRemoteGrid() {
+  const grid = $("remote-grid");
+  grid.replaceChildren();
+  if (remoteList.length === 0) {
+    grid.textContent = "リモートがありません。rclone の設定を確認してください。";
+    return;
+  }
+  for (const r of remoteList) {
+    const card = document.createElement("button");
+    card.className = "remote-card";
+    card.dataset.remote = r.name;
+    const name = document.createElement("span");
+    name.textContent = r.name;
+    const type = document.createElement("small");
+    type.textContent = r.type || "";
+    card.append(remoteIcon(r.type), name, type);
+    card.addEventListener("click", () => openRemote(r.name));
+    grid.appendChild(card);
+  }
+}
+
+function openRemote(name) {
+  $("remote-select").value = name;
+  $("path-input").value = "";
+  $("current-remote").textContent = name;
+  $("remote-grid").hidden = true;
+  $("browser-panel").hidden = false;
+  browseMsg("");
+  listCurrent();
+}
+
+function closeRemote() {
+  $("browser-panel").hidden = true;
+  $("remote-grid").hidden = false;
 }
 
 // --- ブラウズ ---
 function messageRow(text) {
   const tr = document.createElement("tr");
   const td = document.createElement("td");
-  td.colSpan = 5;
+  td.colSpan = 4;
   td.textContent = text;
   tr.appendChild(td);
   return tr;
@@ -79,7 +157,8 @@ async function listCurrent() {
       // ファイル名は外部由来の文字列なので、HTMLとして解釈させず textContent で入れる
       const name = cell((f.IsDir ? "📁 " : "") + f.Name);
       const full = joinPath(path, f.Name);
-      tr.append(name, cell(f.IsDir ? "フォルダ" : "ファイル"), cell(f.IsDir ? "-" : String(f.Size)), cell(f.ModTime ?? ""), actionCell(remote, full, f));
+      tr.append(name, cell(f.IsDir ? "フォルダ" : "ファイル"), cell(f.IsDir ? "-" : String(f.Size)), cell(f.ModTime ?? ""));
+      tr._entry = { remote, full, f };
       if (f.IsDir) {
         tr.classList.add("is-dir");
         tr.addEventListener("click", () => {
@@ -95,12 +174,10 @@ async function listCurrent() {
 }
 
 $("btn-list").addEventListener("click", listCurrent);
+$("btn-back").addEventListener("click", closeRemote);
 $("btn-up").addEventListener("click", () => {
   $("path-input").value = parentPath($("path-input").value);
   listCurrent();
-});
-$("remote-select").addEventListener("change", () => {
-  $("path-input").value = "";
 });
 
 
@@ -146,25 +223,95 @@ async function runOp(label, fn) {
   }
 }
 
-function actionButton(icon, title, onClick) {
-  const b = document.createElement("button");
-  b.textContent = icon;
-  b.title = title;
-  b.addEventListener("click", (ev) => {
-    ev.stopPropagation(); // 行クリック(フォルダを開く)と区別する
-    onClick();
-  });
-  return b;
+// --- 右クリック(デスクトップ)/ 長押し(スマホ)メニュー ---
+const ctx = $("ctx-menu");
+
+function hideMenu() {
+  ctx.hidden = true;
+  ctx.replaceChildren();
 }
 
-function actionCell(remote, full, f) {
-  const td = document.createElement("td");
-  td.className = "actions";
-  if (!f.IsDir) td.appendChild(actionButton("⬇", "ダウンロード", () => downloadEntry(remote, full, f.Name)));
-  td.appendChild(actionButton("✏️", "名前変更", () => renameEntry(remote, full, f)));
-  td.appendChild(actionButton("🗑", "削除", () => deleteEntry(remote, full, f)));
-  return td;
+function showMenu(x, y, entry) {
+  const { remote, full, f } = entry;
+  const items = [];
+  if (f.IsDir) {
+    items.push(["📂 開く", () => { $("path-input").value = full; listCurrent(); }]);
+  } else {
+    items.push(["⬇ ダウンロード", () => downloadEntry(remote, full, f.Name)]);
+  }
+  items.push(["✏️ 名前変更", () => renameEntry(remote, full, f)]);
+  items.push(["🗑 削除", () => deleteEntry(remote, full, f), true]);
+  ctx.replaceChildren();
+  for (const [label, fn, danger] of items) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    if (danger) b.className = "danger";
+    b.addEventListener("click", () => {
+      hideMenu();
+      fn();
+    });
+    ctx.appendChild(b);
+  }
+  ctx.hidden = false;
+  // 画面の外にはみ出さないよう位置を調整する
+  const r = ctx.getBoundingClientRect();
+  ctx.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 4))}px`;
+  ctx.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 4))}px`;
 }
+
+const fileList = $("file-list");
+fileList.addEventListener("contextmenu", (ev) => {
+  const tr = ev.target.closest("tr");
+  if (!tr || !tr._entry) return;
+  ev.preventDefault();
+  showMenu(ev.clientX, ev.clientY, tr._entry);
+});
+
+// 長押し(0.5秒)でメニュー。指を動かしたら(スクロールなら)キャンセルする。
+let pressTimer = null;
+let pressStart = null;
+let suppressClick = false;
+fileList.addEventListener("touchstart", (ev) => {
+  const tr = ev.target.closest("tr");
+  if (!tr || !tr._entry || ev.touches.length !== 1) return;
+  const t = ev.touches[0];
+  pressStart = { x: t.clientX, y: t.clientY };
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => {
+    suppressClick = true;
+    showMenu(pressStart.x, pressStart.y, tr._entry);
+    if (navigator.vibrate) navigator.vibrate(15);
+  }, 500);
+}, { passive: true });
+fileList.addEventListener("touchmove", (ev) => {
+  if (!pressStart) return;
+  const t = ev.touches[0];
+  if (Math.hypot(t.clientX - pressStart.x, t.clientY - pressStart.y) > 10) clearTimeout(pressTimer);
+}, { passive: true });
+for (const type of ["touchend", "touchcancel"]) {
+  fileList.addEventListener(type, () => {
+    clearTimeout(pressTimer);
+    pressStart = null;
+    setTimeout(() => (suppressClick = false), 400);
+  });
+}
+// 長押しのあとに起きるクリック(フォルダを開く)を無効にする
+fileList.addEventListener("click", (ev) => {
+  if (suppressClick) {
+    ev.stopPropagation();
+    ev.preventDefault();
+  }
+}, true);
+
+// メニュー外のクリック・スクロール・Escで閉じる
+document.addEventListener("pointerdown", (ev) => {
+  if (!ctx.hidden && !ctx.contains(ev.target)) hideMenu();
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") hideMenu();
+});
+window.addEventListener("scroll", hideMenu, true);
+window.addEventListener("resize", hideMenu);
 
 async function renameEntry(remote, full, f) {
   const name = await askDialog({ title: "名前を変更", initial: f.Name });
@@ -252,6 +399,108 @@ $("upload-input").addEventListener("change", async (ev) => {
     return `${files.length} 件`;
   });
 });
+
+// --- 同期画面のフォルダ選択 ---
+// 「このパソコン」はOSのフォルダ選択ダイアログ、リモートはアプリ内でフォルダをたどって選ぶ。
+function pickFolder() {
+  const dlg = $("pick-dlg");
+  const list = $("pick-list");
+  let state = { mode: "root", remote: "", path: "" };
+  let finish;
+  const result = new Promise((resolve) => (finish = resolve));
+
+  function item(iconEl, text, onClick) {
+    const li = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = text;
+    li.append(iconEl, label);
+    li.addEventListener("click", onClick);
+    list.appendChild(li);
+  }
+  const plainIcon = (glyph) => {
+    const s = document.createElement("span");
+    s.className = "remote-icon small";
+    s.style.background = "#8892b0";
+    s.textContent = glyph;
+    return s;
+  };
+
+  async function render() {
+    list.replaceChildren();
+    $("pick-up").hidden = state.mode === "root";
+    $("pick-ok").hidden = state.mode === "root";
+    if (state.mode === "root") {
+      $("pick-path").textContent = "場所を選んでください";
+      item(remoteIcon("local", true), "このパソコン(フォルダ選択ダイアログ)", async () => {
+        dlg.close();
+        try {
+          const dir = await window.__TAURI__.dialog.open({ directory: true, multiple: false, title: "フォルダを選択" });
+          finish(typeof dir === "string" ? dir : null);
+        } catch (e) {
+          console.error(e);
+          finish(null);
+        }
+      });
+      for (const r of remoteList) {
+        item(remoteIcon(r.type, true), `${r.name}:`, () => {
+          state = { mode: "remote", remote: r.name, path: "" };
+          render();
+        });
+      }
+      return;
+    }
+    $("pick-path").textContent = `${state.remote}:${state.path}`;
+    const loading = document.createElement("li");
+    loading.textContent = "読み込み中...";
+    list.appendChild(loading);
+    try {
+      const files = await invoke("list_path", { remote: state.remote, path: state.path });
+      list.replaceChildren();
+      const dirs = files.filter((f) => f.IsDir);
+      if (dirs.length === 0) {
+        const empty = document.createElement("li");
+        empty.textContent = "(フォルダがありません)";
+        list.appendChild(empty);
+      }
+      for (const d of dirs) {
+        item(plainIcon("📁"), d.Name, () => {
+          state.path = joinPath(state.path, d.Name);
+          render();
+        });
+      }
+    } catch (e) {
+      list.replaceChildren();
+      const err = document.createElement("li");
+      err.textContent = `エラー: ${e}`;
+      list.appendChild(err);
+    }
+  }
+
+  $("pick-up").onclick = () => {
+    if (state.path === "") state = { mode: "root", remote: "", path: "" };
+    else state.path = parentPathKeepAbs(state.path);
+    render();
+  };
+  $("pick-ok").onclick = () => {
+    dlg.close();
+    finish(`${state.remote}:${state.path}`);
+  };
+  $("pick-cancel").onclick = () => {
+    dlg.close();
+    finish(null);
+  };
+  dlg.addEventListener("cancel", () => finish(null), { once: true });
+  render();
+  dlg.showModal();
+  return result;
+}
+
+for (const btn of document.querySelectorAll(".pick-btn")) {
+  btn.addEventListener("click", async () => {
+    const picked = await pickFolder();
+    if (picked) $(btn.dataset.target).value = picked;
+  });
+}
 
 // --- 同期(ジョブごとにカードを表示。同じ内容のジョブも同時に複数実行できる) ---
 const jobs = new Map(); // id -> { card, log, progress, state, stopBtn }

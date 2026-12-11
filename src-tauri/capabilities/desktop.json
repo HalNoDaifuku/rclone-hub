@@ -1,0 +1,7 @@
+{
+  "identifier": "desktop",
+  "description": "デスクトップ専用の権限(フォルダ選択ダイアログ)",
+  "windows": ["main"],
+  "platforms": ["linux", "macOS", "windows"],
+  "permissions": ["dialog:allow-open"]
+}

@@ -18,26 +18,35 @@
     </nav>
 
     <main class="content">
-      <!-- ブラウズ画面 -->
+      <!-- ブラウズ画面: まずリモートの一覧(アイコン付き)、選ぶとその中身を表示 -->
       <section id="view-browse" class="view active">
         <h1>リモートをブラウズ</h1>
-        <div class="row">
-          <select id="remote-select"></select>
-          <button id="btn-up" title="一つ上のフォルダへ">↑ 上へ</button>
-          <button id="btn-list">一覧取得</button>
-          <button id="btn-mkdir" title="新しいフォルダを作る">＋ フォルダ</button>
-          <button id="btn-upload" title="ファイルをアップロード">⬆ アップロード</button>
-          <input id="upload-input" type="file" multiple hidden />
-        </div>
-        <div class="row">
-          <input id="path-input" type="text" placeholder="パス(空欄でルート)" value="" />
-        </div>
-        <p id="browse-msg" class="note"></p>
-        <div class="table-wrap">
-          <table class="file-table">
-            <thead><tr><th>名前</th><th>種別</th><th>サイズ</th><th>更新日時</th><th>操作</th></tr></thead>
-            <tbody id="file-list"></tbody>
-          </table>
+        <select id="remote-select" hidden></select>
+        <div id="remote-grid" class="remote-grid"></div>
+
+        <div id="browser-panel" hidden>
+          <div class="row">
+            <button id="btn-back" title="リモートの一覧に戻る">← リモート一覧</button>
+            <strong id="current-remote"></strong>
+          </div>
+          <div class="row">
+            <button id="btn-up" title="一つ上のフォルダへ">↑ 上へ</button>
+            <button id="btn-list" title="再読み込み">一覧取得</button>
+            <button id="btn-mkdir" title="新しいフォルダを作る">＋ フォルダ</button>
+            <button id="btn-upload" title="ファイルをアップロード">⬆ アップロード</button>
+            <input id="upload-input" type="file" multiple hidden />
+          </div>
+          <div class="row">
+            <input id="path-input" type="text" placeholder="パス(空欄でルート)" value="" />
+          </div>
+          <p id="browse-msg" class="note"></p>
+          <p class="note hint"><span class="desktop-only">右クリック</span><span class="mobile-only">長押し</span>でダウンロード・名前変更・削除ができます。</p>
+          <div class="table-wrap">
+            <table class="file-table">
+              <thead><tr><th>名前</th><th>種別</th><th>サイズ</th><th>更新日時</th></tr></thead>
+              <tbody id="file-list"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -47,9 +56,11 @@
         <p class="note">同期先は同期元と同じ内容になります(同期先にだけあるファイルは削除されます)。</p>
         <div class="row">
           <input id="sync-source" type="text" placeholder="同期元 (例: remote:path または /local/path)" />
+          <button class="pick-btn" data-target="sync-source" title="フォルダを選ぶ">📁 選択</button>
         </div>
         <div class="row">
           <input id="sync-dest" type="text" placeholder="同期先 (例: remote:path または /local/path)" />
+          <button class="pick-btn" data-target="sync-dest" title="フォルダを選ぶ">📁 選択</button>
           <button id="btn-sync">同期開始</button>
         </div>
         <label class="row desktop-only watch-opt">
@@ -91,6 +102,21 @@
       </section>
     </main>
   </div>
+  <!-- 右クリック/長押しメニュー -->
+  <div id="ctx-menu" class="ctx" hidden></div>
+
+  <!-- フォルダ選択(同期画面) -->
+  <dialog id="pick-dlg">
+    <h2 id="pick-title">フォルダを選択</h2>
+    <p id="pick-path"></p>
+    <ul id="pick-list"></ul>
+    <div class="dlg-buttons">
+      <button id="pick-up">↑ 上へ</button>
+      <button id="pick-cancel">キャンセル</button>
+      <button id="pick-ok">ここを選択</button>
+    </div>
+  </dialog>
+
   <dialog id="dlg">
     <form method="dialog">
       <h2 id="dlg-title"></h2>

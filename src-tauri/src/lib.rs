@@ -16,6 +16,10 @@ fn platform_info() -> serde_json::Value {
 pub fn run() {
     let builder = tauri::Builder::default();
 
+    // フォルダ選択ダイアログ(同期画面)はデスクトップのみ
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
+
     #[cfg(desktop)]
     let builder = builder
         .manage(desktop::MountState::default())
@@ -23,6 +27,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             platform_info,
             desktop::list_remotes,
+            desktop::list_remotes_info,
             desktop::list_path,
             desktop::start_sync,
             desktop::stop_sync,
@@ -42,6 +47,7 @@ pub fn run() {
         mobile::config_status,
         mobile::import_config,
         mobile::list_remotes,
+        mobile::list_remotes_info,
         mobile::list_path,
         mobile::start_sync,
         mobile::make_dir,

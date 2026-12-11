@@ -162,15 +162,45 @@ await step("テスト用ファイルを用意する", async () => {
   asApp(`mkdir -p files/rh/src files/rh/dst1 files/rh/dst2 files/rh/dst3 && echo hello > files/rh/src/a.txt`);
 });
 
-await step("ブラウズ: フォルダの中身が表示される", async () => {
+await step("ブラウズ: リモートがアイコン付きの一覧で出る", async () => {
+  await js(`document.querySelector('[data-view=browse]').click()`);
+  const cards = await js(`Array.from(document.querySelectorAll('.remote-card')).map(c => c.dataset.remote + ':' + c.querySelector('small').textContent + ':' + (c.querySelector('.remote-icon')?.textContent ?? ''))`);
+  assert(cards.length === 2, `リモートのカードが2つではない: ${JSON.stringify(cards)}`);
+  assert(cards.some((c) => c.startsWith("local:local:")), `local のカードが無い: ${JSON.stringify(cards)}`);
+  assert(cards.some((c) => c.startsWith("web:http:")), `web(http) のカードが無い: ${JSON.stringify(cards)}`);
+  shot("03a-remotes");
+});
+
+await step("ブラウズ: リモートを押すと中身を見られる", async () => {
+  await js(`document.querySelector('.remote-card[data-remote=local]').click()`);
+  await waitFor(() => js(`!document.getElementById('browser-panel').hidden && document.getElementById('remote-grid').hidden`), 10_000, "ブラウズ画面への切り替え");
   await js(`(() => {
-    document.querySelector('[data-view=browse]').click();
-    document.getElementById('remote-select').value = 'local';
     document.getElementById('path-input').value = ${JSON.stringify(`${BASE}/src`)};
     document.getElementById('btn-list').click();
   })()`);
   await waitFor(async () => (await text("file-list")).includes("a.txt"), 30_000, "a.txt が一覧に出る");
   shot("03-browse");
+});
+
+await step("ブラウズ: 長押し/右クリックのメニューが出る", async () => {
+  // 右クリック相当(contextmenuイベント)
+  await js(`(() => {
+    const tr = Array.from(document.querySelectorAll('#file-list tr')).find(t => t.textContent.includes('a.txt'));
+    tr.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+  })()`);
+  const labels = await js(`Array.from(document.querySelectorAll('#ctx-menu button')).map(b => b.textContent)`);
+  assert(labels.some((l) => l.includes("ダウンロード")) && labels.some((l) => l.includes("名前変更")) && labels.some((l) => l.includes("削除")), `メニュー項目が足りない: ${JSON.stringify(labels)}`);
+  shot("03b-menu");
+  await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+  assert(await js(`document.getElementById('ctx-menu').hidden`), "Escでメニューが閉じない");
+  // 長押し(touchstartから0.5秒)
+  await js(`(() => {
+    const tr = Array.from(document.querySelectorAll('#file-list tr')).find(t => t.textContent.includes('a.txt'));
+    const t = new Touch({ identifier: 1, target: tr, clientX: 50, clientY: 50 });
+    tr.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [t], targetTouches: [t], changedTouches: [t] }));
+  })()`);
+  await waitFor(() => js(`!document.getElementById('ctx-menu').hidden`), 3_000, "長押しメニューの表示");
+  await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
 });
 
 await step("スマホでは同期タブが表示されない", async () => {

@@ -17,6 +17,8 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
+# フォルダ選択ダイアログ(登録はデスクトップのみ。権限の解決のため全OSで依存に含める)
+tauri-plugin-dialog = "2"
 
 # デスクトップ: フォルダの変更検知(常時同期)に使う
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

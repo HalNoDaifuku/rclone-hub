@@ -1,6 +1,6 @@
 //! デスクトップ版: rclone の実行ファイルをサブプロセスとして都度呼び出す。
 
-use crate::types::RcloneFile;
+use crate::types::{remotes_from_dump, RcloneFile, RemoteInfo};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -41,6 +41,21 @@ pub fn list_remotes() -> Result<Vec<String>, String> {
         .filter(|l| !l.is_empty())
         .collect();
     Ok(remotes)
+}
+
+/// リモートの名前と種類の一覧(`rclone config dump`)。設定の中身(認証情報)は返さない。
+#[tauri::command(async)]
+pub fn list_remotes_info() -> Result<Vec<RemoteInfo>, String> {
+    let output = Command::new("rclone")
+        .args(["config", "dump"])
+        .output()
+        .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).to_string());
+    }
+    let dump: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("設定の解析に失敗しました: {e}"))?;
+    Ok(remotes_from_dump(&dump))
 }
 
 /// 指定したリモート/パスのファイル一覧をJSONで取得(rclone lsjson)
