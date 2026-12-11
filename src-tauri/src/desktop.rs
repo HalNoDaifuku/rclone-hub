@@ -11,6 +11,19 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 
+/// rclone を起動するためのコマンド。
+/// Windows ではコンソールウィンドウ(黒い画面)が一瞬出ないよう CREATE_NO_WINDOW を付ける。
+fn rclone_cmd() -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new("rclone");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
 /// マウント中のプロセスを管理するための状態
 pub struct MountState(pub Mutex<std::collections::HashMap<String, Child>>);
 
@@ -25,7 +38,7 @@ impl Default for MountState {
 /// `async` を付けて別スレッドで実行する(付けないとメインスレッドで動き、画面が固まる)。
 #[tauri::command(async)]
 pub fn list_remotes() -> Result<Vec<String>, String> {
-    let output = Command::new("rclone")
+    let output = rclone_cmd()
         .arg("listremotes")
         .output()
         .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
@@ -46,7 +59,7 @@ pub fn list_remotes() -> Result<Vec<String>, String> {
 /// リモートの名前と種類の一覧(`rclone config dump`)。設定の中身(認証情報)は返さない。
 #[tauri::command(async)]
 pub fn list_remotes_info() -> Result<Vec<RemoteInfo>, String> {
-    let output = Command::new("rclone")
+    let output = rclone_cmd()
         .args(["config", "dump"])
         .output()
         .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
@@ -62,7 +75,7 @@ pub fn list_remotes_info() -> Result<Vec<RemoteInfo>, String> {
 #[tauri::command(async)]
 pub fn list_path(remote: String, path: String) -> Result<Vec<RcloneFile>, String> {
     let target = format!("{remote}:{path}");
-    let output = Command::new("rclone")
+    let output = rclone_cmd()
         .args(["lsjson", &target])
         .output()
         .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
@@ -79,7 +92,7 @@ pub fn list_path(remote: String, path: String) -> Result<Vec<RcloneFile>, String
 // `remote` は設定済みのリモート名のほか、接続文字列(例: ":local")も使える(テスト用)。
 
 fn run_rclone(args: &[&str]) -> Result<(), String> {
-    let output = Command::new("rclone")
+    let output = rclone_cmd()
         .args(args)
         .output()
         .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
@@ -249,7 +262,7 @@ fn run_sync_once(
     cur: &Arc<Mutex<Option<Child>>>,
     stop: &AtomicBool,
 ) -> bool {
-    let spawned = Command::new("rclone")
+    let spawned = rclone_cmd()
         .args(["sync", source, dest, "--use-json-log", "--stats", "1s", "-v"])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -433,7 +446,7 @@ pub fn start_mount(
     mount_point: String,
 ) -> Result<(), String> {
     let target = format!("{remote}:");
-    let child = Command::new("rclone")
+    let child = rclone_cmd()
         .args(["mount", &target, &mount_point, "--vfs-cache-mode", "writes"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())

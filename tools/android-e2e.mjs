@@ -179,6 +179,8 @@ await step("ブラウズ: リモートを押すと中身を見られる", async 
     document.getElementById('btn-list').click();
   })()`);
   await waitFor(async () => (await text("file-list")).includes("a.txt"), 30_000, "a.txt が一覧に出る");
+  const crumb = await text("breadcrumb");
+  assert(crumb.startsWith("local:/") && crumb.endsWith("src") && crumb.includes("data/data"), `フルパスが表示されていない: ${crumb}`);
   shot("03-browse");
 });
 

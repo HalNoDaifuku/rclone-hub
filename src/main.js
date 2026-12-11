@@ -99,7 +99,6 @@ function renderRemoteGrid() {
 function openRemote(name) {
   $("remote-select").value = name;
   $("path-input").value = "";
-  $("current-remote").textContent = name;
   $("remote-grid").hidden = true;
   $("browser-panel").hidden = false;
   browseMsg("");
@@ -139,12 +138,52 @@ function cell(text) {
   return td;
 }
 
+// 現在のフルパス(remote:/a/b/c)をクリックできる形で表示する
+function renderBreadcrumb(remote, path) {
+  const bc = $("breadcrumb");
+  bc.replaceChildren();
+  const crumbs = [{ label: `${remote}:`, path: "" }];
+  const abs = path.startsWith("/");
+  let acc = abs ? "/" : "";
+  if (abs) crumbs.push({ label: "/", path: "/" });
+  for (const part of path.split("/").filter(Boolean)) {
+    acc = acc === "" ? part : joinPath(acc, part);
+    crumbs.push({ label: part, path: acc });
+  }
+  crumbs.forEach((c, i) => {
+    const prev = crumbs[i - 1];
+    // "remote:" と ルートの "/" の直後には区切りを入れない(例: remote:/a/b, remote:a/b)
+    if (prev && prev.path !== "" && prev.path !== "/") {
+      const sep = document.createElement("span");
+      sep.className = "sep";
+      sep.textContent = "/";
+      bc.appendChild(sep);
+    }
+    if (i === crumbs.length - 1) {
+      const cur = document.createElement("span");
+      cur.className = "current";
+      cur.textContent = c.label;
+      bc.appendChild(cur);
+    } else {
+      const b = document.createElement("button");
+      b.textContent = c.label;
+      b.addEventListener("click", () => {
+        $("path-input").value = c.path;
+        listCurrent();
+      });
+      bc.appendChild(b);
+    }
+  });
+  bc.title = `${remote}:${path}`;
+}
+
 let listSeq = 0; // 古い一覧取得の結果が新しい結果を上書きしないようにする
 async function listCurrent() {
   const seq = ++listSeq;
   const remote = $("remote-select").value;
   const path = $("path-input").value;
   const tbody = $("file-list");
+  renderBreadcrumb(remote, path);
   tbody.replaceChildren(messageRow("読み込み中..."));
   if (!remote) {
     tbody.replaceChildren(messageRow("リモートがありません。rclone の設定を確認してください。"));
@@ -162,6 +201,7 @@ async function listCurrent() {
       const full = joinPath(path, f.Name);
       tr.append(name, cell(f.IsDir ? "フォルダ" : "ファイル"), cell(f.IsDir ? "-" : String(f.Size)), cell(f.ModTime ?? ""));
       tr._entry = { remote, full, f };
+      tr.title = `${remote}:${full}`; // ホバーでフルパスが見える
       if (f.IsDir) {
         tr.classList.add("is-dir");
         tr.addEventListener("click", () => {
@@ -230,6 +270,15 @@ async function runOp(label, fn) {
 // --- 右クリック(デスクトップ)/ 長押し(スマホ)メニュー ---
 const ctx = $("ctx-menu");
 
+async function copyPath(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    browseMsg(`パスをコピーしました: ${text}`);
+  } catch {
+    browseMsg(`パス: ${text}`); // クリップボードが使えない環境では表示だけする
+  }
+}
+
 function hideMenu() {
   ctx.hidden = true;
   ctx.replaceChildren();
@@ -243,6 +292,7 @@ function showMenu(x, y, entry) {
   } else {
     items.push(["⬇ ダウンロード", () => downloadEntry(remote, full, f.Name)]);
   }
+  items.push(["📋 パスをコピー", () => copyPath(`${remote}:${full}`)]);
   items.push(["✏️ 名前変更", () => renameEntry(remote, full, f)]);
   items.push(["🗑 削除", () => deleteEntry(remote, full, f), true]);
   ctx.replaceChildren();
