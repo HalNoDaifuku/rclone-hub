@@ -139,7 +139,9 @@ function cell(text) {
   return td;
 }
 
+let listSeq = 0; // 古い一覧取得の結果が新しい結果を上書きしないようにする
 async function listCurrent() {
+  const seq = ++listSeq;
   const remote = $("remote-select").value;
   const path = $("path-input").value;
   const tbody = $("file-list");
@@ -150,6 +152,7 @@ async function listCurrent() {
   }
   try {
     const files = await invoke("list_path", { remote, path });
+    if (seq !== listSeq) return;
     tbody.replaceChildren();
     if (files.length === 0) tbody.appendChild(messageRow("(空です)"));
     for (const f of files) {
@@ -169,6 +172,7 @@ async function listCurrent() {
       tbody.appendChild(tr);
     }
   } catch (e) {
+    if (seq !== listSeq) return;
     tbody.replaceChildren(messageRow(`エラー: ${e}`));
   }
 }
