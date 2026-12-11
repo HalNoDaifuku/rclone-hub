@@ -13,42 +13,72 @@ function showView(name) {
 }
 navItems.forEach((btn) => btn.addEventListener("click", () => showView(btn.dataset.view)));
 
-// --- リモートの種類ごとのアイコン(公式ロゴではなく、色つきの簡易アイコン) ---
+// --- リモートの種類ごとのアイコン ---
+// si-* は Simple Icons(各サービスのロゴ)、icon-* は Lucide(汎用アイコン)。
+// クラス名は tools/build_icons.py が拾ってフォントに入れるので、文字列のまま書くこと。
 const REMOTE_ICONS = {
-  local: ["💻", "#6b7280"],
-  drive: ["▲", "#34a853"],
-  "google cloud storage": ["☁", "#4285f4"],
-  gphotos: ["✿", "#ea4335"],
-  onedrive: ["☁", "#0078d4"],
-  sharepoint: ["S", "#038387"],
-  dropbox: ["◆", "#0061ff"],
-  box: ["□", "#0061d5"],
-  s3: ["🪣", "#e8912d"],
-  b2: ["B", "#d9232e"],
-  azureblob: ["☁", "#0089d6"],
-  sftp: ["🔐", "#374151"],
-  ftp: ["📡", "#4b5563"],
-  webdav: ["🌐", "#2563eb"],
-  http: ["🌐", "#2563eb"],
-  smb: ["🖧", "#475569"],
-  crypt: ["🔒", "#7c3aed"],
-  alias: ["↪", "#64748b"],
-  union: ["⧉", "#64748b"],
-  mega: ["M", "#d9272e"],
-  pcloud: ["p", "#17bed0"],
-  filen: ["F", "#0b84ff"],
-  protondrive: ["P", "#6d4aff"],
-  koofr: ["K", "#1f8fff"],
-  jottacloud: ["J", "#00b4ff"],
+  local: { cls: "icon-hard-drive", color: "#6b7280" },
+  drive: { cls: "si-googledrive" },
+  "google cloud storage": { cls: "si-googlecloud" },
+  gphotos: { cls: "si-googlephotos" },
+  onedrive: { cls: "icon-cloud", color: "#0078d4" },
+  sharepoint: { cls: "icon-cloud", color: "#038387" },
+  dropbox: { cls: "si-dropbox" },
+  box: { cls: "si-box" },
+  s3: { cls: "icon-database", color: "#e8912d" },
+  b2: { cls: "si-backblaze" },
+  azureblob: { cls: "icon-cloud", color: "#0089d6" },
+  sftp: { cls: "icon-terminal", color: "#374151" },
+  ftp: { cls: "icon-server", color: "#4b5563" },
+  webdav: { cls: "icon-globe", color: "#2563eb" },
+  http: { cls: "icon-globe", color: "#2563eb" },
+  smb: { cls: "icon-network", color: "#475569" },
+  crypt: { cls: "icon-lock-keyhole", color: "#7c3aed" },
+  alias: { cls: "icon-link", color: "#64748b" },
+  union: { cls: "icon-layers", color: "#64748b" },
+  mega: { cls: "si-mega" },
+  pcloud: { cls: "icon-cloud", color: "#17bed0" },
+  filen: { cls: "si-filen" },
+  protondrive: { cls: "si-protondrive" },
+  hetzner: { cls: "si-hetzner" },
+  internetarchive: { cls: "si-internetarchive" },
+  mediafire: { cls: "si-mediafire" },
+  koofr: { cls: "icon-cloud", color: "#1f8fff" },
+  jottacloud: { cls: "icon-cloud", color: "#00b4ff" },
 };
 
+function iconEl(cls, color) {
+  const i = document.createElement("i");
+  i.className = cls;
+  if (color) i.style.color = color;
+  return i;
+}
+
 function remoteIcon(type, small = false) {
-  const [glyph, color] = REMOTE_ICONS[type] ?? ["☁", "#8892b0"];
+  const { cls, color } = REMOTE_ICONS[type] ?? { cls: "icon-cloud", color: "#8892b0" };
   const el = document.createElement("span");
   el.className = "remote-icon" + (small ? " small" : "");
-  el.style.background = color;
-  el.textContent = glyph;
+  el.appendChild(iconEl(cls, color));
   return el;
+}
+
+// --- ファイルの種類ごとのアイコン(拡張子で分ける) ---
+const FILE_KINDS = [
+  { cls: "icon-file-image", color: "#d6336c", ext: "png jpg jpeg gif webp bmp svg psd tif tiff heic avif ico exr" },
+  { cls: "icon-file-video", color: "#7048e8", ext: "mp4 mov mkv avi webm wmv m4v mxf mpg mpeg" },
+  { cls: "icon-file-audio", color: "#e8590c", ext: "mp3 wav flac aac ogg m4a aif aiff" },
+  { cls: "icon-file-text", color: "#1c7ed6", ext: "txt md pdf doc docx rtf odt log" },
+  { cls: "icon-file-spreadsheet", color: "#2f9e44", ext: "xls xlsx csv tsv ods" },
+  { cls: "icon-file-archive", color: "#a0742c", ext: "zip 7z rar tar gz tgz bz2 xz" },
+  { cls: "icon-file-code", color: "#0b7285", ext: "js ts jsx tsx json html css py rs go java c cpp h sh bat toml yaml yml xml jsx" },
+];
+const EXT_TO_KIND = new Map(FILE_KINDS.flatMap((k) => k.ext.split(" ").map((e) => [e, k])));
+
+function fileIcon(f) {
+  if (f.IsDir) return iconEl("icon-folder", "#f0a500");
+  const ext = f.Name.includes(".") ? f.Name.split(".").pop().toLowerCase() : "";
+  const kind = EXT_TO_KIND.get(ext);
+  return iconEl(kind ? kind.cls : "icon-file", kind ? kind.color : "#868e96");
 }
 
 let remoteList = []; // [{ name, type }]
@@ -197,7 +227,11 @@ async function listCurrent() {
     for (const f of files) {
       const tr = document.createElement("tr");
       // ファイル名は外部由来の文字列なので、HTMLとして解釈させず textContent で入れる
-      const name = cell((f.IsDir ? "📁 " : "") + f.Name);
+      const name = document.createElement("td");
+      name.className = "name-cell";
+      const label = document.createElement("span");
+      label.textContent = f.Name; // textContent で入れる(HTMLとして解釈させない)
+      name.append(fileIcon(f), label);
       const full = joinPath(path, f.Name);
       tr.append(name, cell(f.IsDir ? "フォルダ" : "ファイル"), cell(f.IsDir ? "-" : String(f.Size)), cell(f.ModTime ?? ""));
       tr._entry = { remote, full, f };
@@ -288,17 +322,19 @@ function showMenu(x, y, entry) {
   const { remote, full, f } = entry;
   const items = [];
   if (f.IsDir) {
-    items.push(["📂 開く", () => { $("path-input").value = full; listCurrent(); }]);
+    items.push(["icon-folder-open", "開く", () => { $("path-input").value = full; listCurrent(); }]);
   } else {
-    items.push(["⬇ ダウンロード", () => downloadEntry(remote, full, f.Name)]);
+    items.push(["icon-download", "ダウンロード", () => downloadEntry(remote, full, f.Name)]);
   }
-  items.push(["📋 パスをコピー", () => copyPath(`${remote}:${full}`)]);
-  items.push(["✏️ 名前変更", () => renameEntry(remote, full, f)]);
-  items.push(["🗑 削除", () => deleteEntry(remote, full, f), true]);
+  items.push(["icon-clipboard-copy", "パスをコピー", () => copyPath(`${remote}:${full}`)]);
+  items.push(["icon-pencil", "名前変更", () => renameEntry(remote, full, f)]);
+  items.push(["icon-trash-2", "削除", () => deleteEntry(remote, full, f), true]);
   ctx.replaceChildren();
-  for (const [label, fn, danger] of items) {
+  for (const [icon, label, fn, danger] of items) {
     const b = document.createElement("button");
-    b.textContent = label;
+    const text = document.createElement("span");
+    text.textContent = label;
+    b.append(iconEl(icon), text);
     if (danger) b.className = "danger";
     b.addEventListener("click", () => {
       hideMenu();
@@ -471,11 +507,10 @@ function pickFolder() {
     li.addEventListener("click", onClick);
     list.appendChild(li);
   }
-  const plainIcon = (glyph) => {
+  const folderIcon = () => {
     const s = document.createElement("span");
     s.className = "remote-icon small";
-    s.style.background = "#8892b0";
-    s.textContent = glyph;
+    s.appendChild(iconEl("icon-folder", "#f0a500"));
     return s;
   };
 
@@ -517,7 +552,7 @@ function pickFolder() {
         list.appendChild(empty);
       }
       for (const d of dirs) {
-        item(plainIcon("📁"), d.Name, () => {
+        item(folderIcon(), d.Name, () => {
           state.path = joinPath(state.path, d.Name);
           render();
         });

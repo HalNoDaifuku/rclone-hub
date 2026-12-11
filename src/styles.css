@@ -90,8 +90,15 @@ textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; font-siz
 .remote-card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 8px; background: #fff; border: 1px solid #e3e6ef; border-radius: 10px; cursor: pointer; font-size: 14px; word-break: break-all; }
 .remote-card:hover { background: #f3f6ff; border-color: #6c8cff; }
 .remote-card small { color: #777; font-size: 11px; }
-.remote-icon { width: 44px; height: 44px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 22px; font-weight: 700; flex-shrink: 0; }
-.remote-icon.small { width: 28px; height: 28px; border-radius: 8px; font-size: 15px; }
+.remote-icon { width: 44px; height: 44px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; background: #f1f3fb; font-size: 24px; flex-shrink: 0; }
+.remote-icon i[class^="si-"] { color: var(--brand, #555); }
+.remote-icon.small { width: 28px; height: 28px; border-radius: 8px; font-size: 16px; }
+.name-cell { display: flex; align-items: center; gap: 8px; }
+.name-cell i { font-size: 18px; flex-shrink: 0; }
+button i[class^="icon-"], .ctx i[class^="icon-"] { margin-right: 4px; vertical-align: -0.12em; }
+.ctx button { display: flex; align-items: center; gap: 8px; }
+.ctx button i { margin: 0; font-size: 16px; }
+.ico i { font-size: 18px; }
 .hint { margin: 0 0 8px; }
 
 /* パンくず(現在のフルパス) */
@@ -178,3 +185,6 @@ dialog input[type=text] { width: 100%; padding: 8px; box-sizing: border-box; mar
   .row select { flex: 1; min-width: 0; }
   .log-box { height: 240px; }
 }
+
+/* hidden属性を、display指定のあるクラスより優先させる */
+[hidden] { display: none !important; }

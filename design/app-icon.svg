@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7f9cff"/>
+      <stop offset="1" stop-color="#3f5fe0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="230" fill="url(#bg)"/>
+  <!-- ハブ: 中心(クラウド)から4方向へ伸びる線とノード -->
+  <g stroke="#fff" stroke-width="40" stroke-linecap="round" fill="none" opacity="0.92">
+    <path d="M512 512 L256 256"/>
+    <path d="M512 512 L768 256"/>
+    <path d="M512 512 L256 768"/>
+    <path d="M512 512 L768 768"/>
+  </g>
+  <g fill="#fff">
+    <circle cx="256" cy="256" r="74"/>
+    <circle cx="768" cy="256" r="74"/>
+    <circle cx="256" cy="768" r="74"/>
+    <circle cx="768" cy="768" r="74"/>
+  </g>
+  <!-- 中心のクラウド -->
+  <circle cx="512" cy="512" r="170" fill="#fff"/>
+  <path transform="translate(0 17)" d="M430 560h172a56 56 0 0 0 6-111 84 84 0 0 0-160-20 66 66 0 0 0-18 131z" fill="#4565e6"/>
+</svg>

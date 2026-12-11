@@ -66,6 +66,8 @@ rclone-hub/
 │   ├── mobile.rs         # モバイル: librclone をロードして呼び出し
 │   └── types.rs
 ├── tools/android-e2e.mjs # Androidエミュレーター上のE2Eテスト
+├── tools/build_icons.py  # 画面で使うアイコンだけのフォントを作る(Lucide + Simple Icons)
+├── design/app-icon.svg   # アプリのアイコンの元図(`npx tauri icon design/app-icon.svg` で全サイズ生成)
 └── .github/workflows/build.yml
 ```
 
@@ -74,3 +76,8 @@ rclone-hub/
 - Androidのリリースビルドと署名、Intel Mac向けビルド
 - iOS(署名なしIPA + AltStore/SideStore)
 - リモート追加/編集UI、同期プロファイルの保存、スケジュール実行
+
+## アイコンについて
+- 画面のアイコンは [Lucide](https://lucide.dev/)(ISC)、各サービスのロゴは [Simple Icons](https://simpleicons.org/)(CC0)のフォントを、使うものだけに絞って `src/fonts/` に入れています。
+- ロゴそのものは各社の商標です。rclonehubは非公式で、各サービスとは関係ありません(`src/fonts/DISCLAIMER-simple-icons.md` 参照)。
+- アイコンを足したら `tools/build_icons.py` を再実行します(使い方はファイルの先頭に書いてあります)。

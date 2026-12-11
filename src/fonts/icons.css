@@ -1,0 +1,59 @@
+/* 自動生成: tools/build_icons.py(手で編集しない) */
+@font-face { font-family: "lucide"; src: url("lucide.woff2") format("woff2"); font-display: block; }
+@font-face { font-family: "simple-icons"; src: url("simple-icons.woff2") format("woff2"); font-display: block; }
+[class^="icon-"]::before, [class*=" icon-"]::before { font-family: "lucide"; font-style: normal; font-weight: normal; line-height: 1; -webkit-font-smoothing: antialiased; }
+[class^="si-"]::before, [class*=" si-"]::before { font-family: "simple-icons"; font-style: normal; font-weight: normal; line-height: 1; -webkit-font-smoothing: antialiased; }
+.icon-arrow-left::before { content: "\e048"; }
+.icon-arrow-up::before { content: "\e04a"; }
+.icon-clipboard-copy::before { content: "\e225"; }
+.icon-cloud::before { content: "\e088"; }
+.icon-database::before { content: "\e0ad"; }
+.icon-download::before { content: "\e0b2"; }
+.icon-file::before { content: "\e0c0"; }
+.icon-file-archive::before { content: "\e30d"; }
+.icon-file-audio::before { content: "\e31a"; }
+.icon-file-code::before { content: "\e0c3"; }
+.icon-file-image::before { content: "\e31c"; }
+.icon-file-spreadsheet::before { content: "\e326"; }
+.icon-file-text::before { content: "\e0cc"; }
+.icon-file-video::before { content: "\e321"; }
+.icon-folder::before { content: "\e0d7"; }
+.icon-folder-open::before { content: "\e247"; }
+.icon-folder-plus::before { content: "\e0d9"; }
+.icon-globe::before { content: "\e0e8"; }
+.icon-hard-drive::before { content: "\e0ed"; }
+.icon-layers::before { content: "\e529"; }
+.icon-link::before { content: "\e102"; }
+.icon-lock-keyhole::before { content: "\e531"; }
+.icon-network::before { content: "\e125"; }
+.icon-pencil::before { content: "\e1f9"; }
+.icon-refresh-cw::before { content: "\e145"; }
+.icon-server::before { content: "\e153"; }
+.icon-settings::before { content: "\e154"; }
+.icon-terminal::before { content: "\e181"; }
+.icon-trash-2::before { content: "\e18e"; }
+.icon-upload::before { content: "\e19e"; }
+.si-backblaze::before { content: "\eb23"; }
+.si-backblaze { --brand: #E21E29; }
+.si-box::before { content: "\eb91"; }
+.si-box { --brand: #0061D5; }
+.si-dropbox::before { content: "\ed39"; }
+.si-dropbox { --brand: #0061FF; }
+.si-filen::before { content: "\eddb"; }
+.si-filen { --brand: #000000; }
+.si-googlecloud::before { content: "\eea3"; }
+.si-googlecloud { --brand: #4285F4; }
+.si-googledrive::before { content: "\eead"; }
+.si-googledrive { --brand: #4285F4; }
+.si-googlephotos::before { content: "\eebe"; }
+.si-googlephotos { --brand: #4285F4; }
+.si-hetzner::before { content: "\ef2d"; }
+.si-hetzner { --brand: #D50C2D; }
+.si-internetarchive::before { content: "\efb2"; }
+.si-internetarchive { --brand: #666666; }
+.si-mediafire::before { content: "\f126"; }
+.si-mediafire { --brand: #1299F3; }
+.si-mega::before { content: "\f12e"; }
+.si-mega { --brand: #D9272E; }
+.si-protondrive::before { content: "\f354"; }
+.si-protondrive { --brand: #EB508D; }
