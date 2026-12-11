@@ -85,6 +85,19 @@ textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; font-siz
   word-break: break-all;
 }
 
+/* ファイル操作 */
+.file-table td.actions { white-space: nowrap; }
+.file-table td.actions button { border: none; background: transparent; cursor: pointer; font-size: 15px; padding: 2px 6px; }
+.file-table td.actions button:hover { background: #e4e9ff; border-radius: 4px; }
+dialog { border: none; border-radius: 10px; padding: 20px; min-width: min(360px, 90vw); box-shadow: 0 8px 30px rgba(0,0,0,.25); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+dialog h2 { margin: 0 0 8px; font-size: 16px; }
+dialog p { margin: 0 0 10px; font-size: 13px; word-break: break-all; }
+dialog input[type=text] { width: 100%; padding: 8px; box-sizing: border-box; margin-bottom: 12px; }
+.dlg-buttons { display: flex; gap: 8px; justify-content: flex-end; }
+.dlg-buttons button { padding: 6px 14px; border: none; border-radius: 6px; cursor: pointer; background: #e4e7f0; }
+.dlg-buttons button#dlg-ok { background: #6c8cff; color: #fff; }
+
 /* 同期ジョブ */
 .watch-opt { font-size: 13px; align-items: center; }
 .job-card { background: #fff; border-radius: 8px; padding: 12px; margin-bottom: 12px; border-left: 4px solid #6c8cff; }

@@ -59,6 +59,115 @@ pub fn list_path(remote: String, path: String) -> Result<Vec<RcloneFile>, String
     serde_json::from_slice(&output.stdout).map_err(|e| format!("JSON解析に失敗しました: {e}"))
 }
 
+// ---- ファイル操作(ブラウズ画面) ----
+//
+// `remote` は設定済みのリモート名のほか、接続文字列(例: ":local")も使える(テスト用)。
+
+fn run_rclone(args: &[&str]) -> Result<(), String> {
+    let output = Command::new("rclone")
+        .args(args)
+        .output()
+        .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+fn target(remote: &str, path: &str) -> String {
+    format!("{remote}:{path}")
+}
+
+#[tauri::command(async)]
+pub fn make_dir(remote: String, path: String) -> Result<(), String> {
+    run_rclone(&["mkdir", &target(&remote, &path)])
+}
+
+/// ファイルまたはフォルダ(中身ごと)を削除する
+#[tauri::command(async)]
+pub fn delete_entry(remote: String, path: String, is_dir: bool) -> Result<(), String> {
+    let t = target(&remote, &path);
+    run_rclone(&[if is_dir { "purge" } else { "deletefile" }, &t])
+}
+
+/// 名前変更・移動(ファイルでもフォルダでも可)
+#[tauri::command(async)]
+pub fn rename_entry(remote: String, from: String, to: String) -> Result<(), String> {
+    run_rclone(&["moveto", &target(&remote, &from), &target(&remote, &to)])
+}
+
+/// アップロード: 受け取ったデータを一時ファイルに書き、rclone copyto で送る
+#[tauri::command(async)]
+pub fn upload_file(remote: String, dir: String, name: String, data: String) -> Result<(), String> {
+    use base64::Engine;
+    if name.contains('/') || name.contains('\\') || name.is_empty() {
+        return Err("ファイル名が不正です".to_string());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("データの復号に失敗しました: {e}"))?;
+    let tmp_dir = std::env::temp_dir().join(format!("rclonehub-upload-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+    let tmp = tmp_dir.join(&name);
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    let dest = target(&remote, &join_remote(&dir, &name));
+    let result = run_rclone(&["copyto", &tmp.to_string_lossy(), &dest]);
+    let _ = std::fs::remove_file(&tmp);
+    result
+}
+
+fn join_remote(dir: &str, name: &str) -> String {
+    let d = dir.trim_end_matches('/');
+    if d.is_empty() && !dir.starts_with('/') {
+        name.to_string()
+    } else {
+        format!("{d}/{name}")
+    }
+}
+
+/// 既存ファイルを上書きしない保存先を決める("a.txt" → "a (1).txt")
+fn unique_dest(dir: &Path, name: &str) -> std::path::PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let p = Path::new(name);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (1..)
+        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+        .find(|c| !c.exists())
+        .unwrap()
+}
+
+/// ダウンロード先フォルダ(ダウンロードフォルダ。無ければホーム)
+fn downloads_dir() -> std::path::PathBuf {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let d = home.join("Downloads");
+    if d.is_dir() {
+        d
+    } else {
+        home
+    }
+}
+
+pub fn download_to(remote: &str, path: &str, dest_dir: &Path) -> Result<String, String> {
+    let name = path.rsplit('/').next().filter(|n| !n.is_empty()).ok_or("ファイル名が不正です")?;
+    let dest = unique_dest(dest_dir, name);
+    run_rclone(&["copyto", &target(remote, path), &dest.to_string_lossy()])?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+/// ダウンロードフォルダに保存して、保存先のパスを返す
+#[tauri::command(async)]
+pub fn download_file(remote: String, path: String) -> Result<String, String> {
+    download_to(&remote, &path, &downloads_dir())
+}
+
 // ---- 同期ジョブ ----
 //
 // 同じコマンド(同じ同期元/同期先)でも、何個でも同時に実行できる。
@@ -455,5 +564,42 @@ mod tests {
         let jobs = Arc::new(JobState::default());
         let (emit, _log) = recorder();
         assert!(spawn_job(&jobs, emit, "remote:path".into(), "/tmp/x".into(), true).is_err());
+    }
+
+    #[test]
+    fn file_operations_roundtrip() {
+        use base64::Engine;
+        let root = tmp("ops");
+        let r = ":local";
+        let p = |x: &str| format!("{}/{x}", root.to_string_lossy());
+
+        make_dir(r.into(), p("sub")).unwrap();
+        assert!(root.join("sub").is_dir());
+
+        let data = base64::engine::general_purpose::STANDARD.encode("こんにちは");
+        upload_file(r.into(), p("sub"), "a.txt".into(), data).unwrap();
+        assert_eq!(fs::read_to_string(root.join("sub/a.txt")).unwrap(), "こんにちは");
+
+        rename_entry(r.into(), p("sub/a.txt"), p("sub/b.txt")).unwrap();
+        assert!(!root.join("sub/a.txt").exists() && root.join("sub/b.txt").exists());
+
+        // フォルダの名前変更
+        rename_entry(r.into(), p("sub"), p("sub2")).unwrap();
+        assert!(root.join("sub2/b.txt").exists() && !root.join("sub").exists());
+
+        // ダウンロード(同名があれば連番)
+        let dl = tmp("ops-dl");
+        let saved = download_to(r, &p("sub2/b.txt"), &dl).unwrap();
+        assert_eq!(fs::read_to_string(&saved).unwrap(), "こんにちは");
+        let saved2 = download_to(r, &p("sub2/b.txt"), &dl).unwrap();
+        assert_ne!(saved, saved2);
+        assert!(saved2.ends_with("b (1).txt"));
+
+        delete_entry(r.into(), p("sub2/b.txt"), false).unwrap();
+        assert!(!root.join("sub2/b.txt").exists());
+        delete_entry(r.into(), p("sub2"), true).unwrap();
+        assert!(!root.join("sub2").exists());
+
+        assert!(upload_file(r.into(), p(""), "../x".into(), String::new()).is_err());
     }
 }

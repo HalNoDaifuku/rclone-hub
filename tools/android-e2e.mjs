@@ -197,6 +197,26 @@ await step("同じ同期を同時に2つ実行できる(並列ジョブ)", async
   }
 });
 
+await step("ファイル操作: フォルダ作成・アップロード・名前変更・ダウンロード・削除", async () => {
+  const r = "local";
+  const dir = `${BASE}/ops`;
+  const ls = async (p) => (await invoke("list_path", { remote: r, path: p })).map((f) => f.Name).sort();
+  await invoke("make_dir", { remote: r, path: dir });
+  await invoke("make_dir", { remote: r, path: `${dir}/sub` });
+  const b64 = Buffer.from("こんにちは").toString("base64");
+  await invoke("upload_file", { remote: r, dir, name: "up.txt", data: b64 });
+  assert((await ls(dir)).join() === "sub,up.txt", `作成/アップロード後の一覧が違う: ${await ls(dir)}`);
+  await invoke("rename_entry", { remote: r, from: `${dir}/up.txt`, to: `${dir}/renamed.txt`, isDir: false });
+  assert((await ls(dir)).join() === "renamed.txt,sub", `ファイル名変更後の一覧が違う: ${await ls(dir)}`);
+  await invoke("rename_entry", { remote: r, from: `${dir}/sub`, to: `${dir}/sub2`, isDir: true });
+  assert((await ls(dir)).join() === "renamed.txt,sub2", `フォルダ名変更後の一覧が違う: ${await ls(dir)}`);
+  const got = await invoke("read_file", { remote: r, path: `${dir}/renamed.txt` });
+  assert(got === b64, "ダウンロードした内容が一致しない");
+  await invoke("delete_entry", { remote: r, path: `${dir}/renamed.txt`, isDir: false });
+  await invoke("delete_entry", { remote: r, path: `${dir}/sub2`, isDir: true });
+  assert((await ls(dir)).length === 0, `削除後も残っている: ${await ls(dir)}`);
+});
+
 await step("アプリが落ちていない", async () => {
   const pid = sh(`pidof ${PKG}`).trim();
   assert(pid, "アプリのプロセスが終了している");

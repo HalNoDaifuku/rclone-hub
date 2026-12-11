@@ -26,6 +26,11 @@ pub fn run() {
             desktop::list_path,
             desktop::start_sync,
             desktop::stop_sync,
+            desktop::make_dir,
+            desktop::delete_entry,
+            desktop::rename_entry,
+            desktop::upload_file,
+            desktop::download_file,
             desktop::start_mount,
             desktop::stop_mount,
         ]);
@@ -39,6 +44,11 @@ pub fn run() {
         mobile::list_remotes,
         mobile::list_path,
         mobile::start_sync,
+        mobile::make_dir,
+        mobile::delete_entry,
+        mobile::rename_entry,
+        mobile::upload_file,
+        mobile::read_file,
     ]);
 
     builder

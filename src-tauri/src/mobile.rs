@@ -207,6 +207,150 @@ pub fn list_path(app: AppHandle, remote: String, path: String) -> Result<Vec<Rcl
     serde_json::from_value(list).map_err(|e| format!("結果を解析できませんでした: {e}"))
 }
 
+// ---- ファイル操作(ブラウズ画面) ----
+// `remote` は設定済みのリモート名のほか、接続文字列(例: ":local")も使える(テスト用)。
+
+/// "a/b/c" → ("a/b", "c")。デスクトップ版の `remote:path` と同じ意味になるよう、
+/// 親フォルダをリモート指定(fs)に、名前を remote に入れる。
+fn split_path(path: &str) -> (&str, &str) {
+    let p = path.trim_end_matches('/');
+    match p.rfind('/') {
+        Some(0) => ("/", &p[1..]),
+        Some(i) => (&p[..i], &p[i + 1..]),
+        None => ("", p),
+    }
+}
+
+fn fs_of(remote: &str, dir: &str) -> String {
+    format!("{remote}:{dir}")
+}
+
+fn tmp_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = config_path(app)?
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_default()
+        .join("tmp");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+#[tauri::command(async)]
+pub fn make_dir(app: AppHandle, remote: String, path: String) -> Result<(), String> {
+    let rclone = load(&app)?;
+    let (dir, name) = split_path(&path);
+    rclone.call("operations/mkdir", &json!({ "fs": fs_of(&remote, dir), "remote": name }))?;
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn delete_entry(app: AppHandle, remote: String, path: String, is_dir: bool) -> Result<(), String> {
+    let rclone = load(&app)?;
+    let (dir, name) = split_path(&path);
+    let method = if is_dir { "operations/purge" } else { "operations/deletefile" };
+    rclone.call(method, &json!({ "fs": fs_of(&remote, dir), "remote": name }))?;
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn rename_entry(
+    app: AppHandle,
+    remote: String,
+    from: String,
+    to: String,
+    is_dir: bool,
+) -> Result<(), String> {
+    let rclone = load(&app)?;
+    if is_dir {
+        rclone.call(
+            "sync/move",
+            &json!({
+                "srcFs": fs_of(&remote, &from),
+                "dstFs": fs_of(&remote, &to),
+                "deleteEmptySrcDirs": true,
+            }),
+        )?;
+    } else {
+        let (sd, sn) = split_path(&from);
+        let (dd, dn) = split_path(&to);
+        rclone.call(
+            "operations/movefile",
+            &json!({
+                "srcFs": fs_of(&remote, sd), "srcRemote": sn,
+                "dstFs": fs_of(&remote, dd), "dstRemote": dn,
+            }),
+        )?;
+    }
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+/// アップロード: 受け取ったデータを一時ファイルに書き、rclone でコピーする
+#[tauri::command(async)]
+pub fn upload_file(
+    app: AppHandle,
+    remote: String,
+    dir: String,
+    name: String,
+    data: String,
+) -> Result<(), String> {
+    use base64::Engine;
+    if name.contains('/') || name.contains('\\') || name.is_empty() {
+        return Err("ファイル名が不正です".to_string());
+    }
+    let rclone = load(&app)?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("データの復号に失敗しました: {e}"))?;
+    let tmp = tmp_dir(&app)?;
+    let file = tmp.join(&name);
+    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+    let result = rclone.call(
+        "operations/copyfile",
+        &json!({
+            "srcFs": tmp.to_string_lossy(), "srcRemote": name,
+            "dstFs": fs_of(&remote, &dir), "dstRemote": name,
+        }),
+    );
+    let _ = std::fs::remove_file(&file);
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    result.map(|_| ())
+}
+
+/// ダウンロード用: ファイルを一時フォルダへコピーし、中身をbase64で返す。
+/// 画面側で共有/保存する。メモリを使うので大きなファイルは断る。
+#[tauri::command(async)]
+pub fn read_file(app: AppHandle, remote: String, path: String) -> Result<String, String> {
+    use base64::Engine;
+    const LIMIT: u64 = 100 * 1024 * 1024;
+    let rclone = load(&app)?;
+    let (dir, name) = split_path(&path);
+    let tmp = tmp_dir(&app)?;
+    let local = tmp.join(format!("dl-{}", name.replace('/', "_")));
+    let _ = std::fs::remove_file(&local);
+    let result = (|| {
+        rclone.call(
+            "operations/copyfile",
+            &json!({
+                "srcFs": fs_of(&remote, dir), "srcRemote": name,
+                "dstFs": tmp.to_string_lossy(),
+                "dstRemote": local.file_name().unwrap().to_string_lossy(),
+            }),
+        )?;
+        let size = std::fs::metadata(&local).map_err(|e| e.to_string())?.len();
+        if size > LIMIT {
+            return Err("ファイルが大きすぎます(100MBまで)".to_string());
+        }
+        let bytes = std::fs::read(&local).map_err(|e| e.to_string())?;
+        Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+    })();
+    let _ = std::fs::remove_file(&local);
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    result
+}
+
 /// 非同期ジョブとして同期を開始し、進捗を `sync-progress` イベントで通知する。
 /// ジョブは rclone 側で並列に動くので、同じ操作を複数同時に実行できる。
 #[tauri::command]

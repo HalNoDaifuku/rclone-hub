@@ -37,7 +37,7 @@ async function loadRemotes() {
 function messageRow(text) {
   const tr = document.createElement("tr");
   const td = document.createElement("td");
-  td.colSpan = 4;
+  td.colSpan = 5;
   td.textContent = text;
   tr.appendChild(td);
   return tr;
@@ -45,7 +45,8 @@ function messageRow(text) {
 
 function joinPath(base, name) {
   const b = base.replace(/\/+$/, "");
-  return b ? `${b}/${name}` : name;
+  if (b) return `${b}/${name}`;
+  return base.startsWith("/") ? `/${name}` : name;
 }
 
 function parentPath(p) {
@@ -77,11 +78,12 @@ async function listCurrent() {
       const tr = document.createElement("tr");
       // ファイル名は外部由来の文字列なので、HTMLとして解釈させず textContent で入れる
       const name = cell((f.IsDir ? "📁 " : "") + f.Name);
-      tr.append(name, cell(f.IsDir ? "フォルダ" : "ファイル"), cell(f.IsDir ? "-" : String(f.Size)), cell(f.ModTime ?? ""));
+      const full = joinPath(path, f.Name);
+      tr.append(name, cell(f.IsDir ? "フォルダ" : "ファイル"), cell(f.IsDir ? "-" : String(f.Size)), cell(f.ModTime ?? ""), actionCell(remote, full, f));
       if (f.IsDir) {
         tr.classList.add("is-dir");
         tr.addEventListener("click", () => {
-          $("path-input").value = joinPath(path, f.Name);
+          $("path-input").value = full;
           listCurrent();
         });
       }
@@ -99,6 +101,156 @@ $("btn-up").addEventListener("click", () => {
 });
 $("remote-select").addEventListener("change", () => {
   $("path-input").value = "";
+});
+
+
+// --- ファイル操作(新しいフォルダ / アップロード / ダウンロード / 名前変更 / 削除) ---
+const isMobile = () => document.body.classList.contains("mobile");
+
+/** 入力ダイアログ/確認ダイアログ。OKなら入力値(確認のみなら true)、キャンセルなら null */
+function askDialog({ title, message = "", input = false, initial = "", okLabel = "OK" }) {
+  const dlg = $("dlg");
+  $("dlg-title").textContent = title;
+  $("dlg-message").textContent = message;
+  const inp = $("dlg-input");
+  inp.hidden = !input;
+  inp.value = initial;
+  $("dlg-ok").textContent = okLabel;
+  return new Promise((resolve) => {
+    dlg.addEventListener(
+      "close",
+      () => resolve(dlg.returnValue === "ok" ? (input ? inp.value.trim() : true) : null),
+      { once: true },
+    );
+    dlg.returnValue = "cancel";
+    dlg.showModal();
+    if (input) {
+      inp.focus();
+      inp.select();
+    }
+  });
+}
+
+function browseMsg(text) {
+  $("browse-msg").textContent = text;
+}
+
+async function runOp(label, fn) {
+  browseMsg(`${label}...`);
+  try {
+    const done = await fn();
+    browseMsg(done ? `${label}: ${done}` : `${label}しました`);
+    await listCurrent();
+  } catch (e) {
+    browseMsg(`${label}に失敗しました: ${e}`);
+  }
+}
+
+function actionButton(icon, title, onClick) {
+  const b = document.createElement("button");
+  b.textContent = icon;
+  b.title = title;
+  b.addEventListener("click", (ev) => {
+    ev.stopPropagation(); // 行クリック(フォルダを開く)と区別する
+    onClick();
+  });
+  return b;
+}
+
+function actionCell(remote, full, f) {
+  const td = document.createElement("td");
+  td.className = "actions";
+  if (!f.IsDir) td.appendChild(actionButton("⬇", "ダウンロード", () => downloadEntry(remote, full, f.Name)));
+  td.appendChild(actionButton("✏️", "名前変更", () => renameEntry(remote, full, f)));
+  td.appendChild(actionButton("🗑", "削除", () => deleteEntry(remote, full, f)));
+  return td;
+}
+
+async function renameEntry(remote, full, f) {
+  const name = await askDialog({ title: "名前を変更", initial: f.Name });
+  if (!name || name === f.Name) return;
+  if (name.includes("/")) return browseMsg("名前に / は使えません");
+  const to = joinPath(parentPathKeepAbs(full), name);
+  await runOp("名前変更", () => invoke("rename_entry", { remote, from: full, to, isDir: f.IsDir }));
+}
+
+// 絶対パス("/a/b")でも相対パス("a/b")でも、1つ上のフォルダを返す
+function parentPathKeepAbs(p) {
+  const abs = p.startsWith("/");
+  const up = parentPath(p);
+  return abs ? `/${up}` : up;
+}
+
+async function deleteEntry(remote, full, f) {
+  const ok = await askDialog({
+    title: "削除しますか?",
+    message: f.IsDir ? `フォルダ「${f.Name}」を中身ごと削除します。元に戻せません。` : `「${f.Name}」を削除します。元に戻せません。`,
+    okLabel: "削除",
+  });
+  if (!ok) return;
+  await runOp("削除", () => invoke("delete_entry", { remote, path: full, isDir: f.IsDir }));
+}
+
+async function downloadEntry(remote, full, name) {
+  browseMsg("ダウンロード中...");
+  try {
+    if (!isMobile()) {
+      const saved = await invoke("download_file", { remote, path: full });
+      browseMsg(`保存しました: ${saved}`);
+      return;
+    }
+    const b64 = await invoke("read_file", { remote, path: full });
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const file = new File([bytes], name);
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: name }); // 共有シートから保存・開く
+      browseMsg(`${name} を共有しました`);
+    } else {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(file);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      browseMsg(`${name} を保存しました`);
+    }
+  } catch (e) {
+    if (e && e.name === "AbortError") return browseMsg("");
+    browseMsg(`ダウンロードに失敗しました: ${e}`);
+  }
+}
+
+$("btn-mkdir").addEventListener("click", async () => {
+  const remote = $("remote-select").value;
+  if (!remote) return;
+  const name = await askDialog({ title: "新しいフォルダ", input: true, initial: "" });
+  if (!name) return;
+  if (name.includes("/")) return browseMsg("名前に / は使えません");
+  await runOp("フォルダ作成", () => invoke("make_dir", { remote, path: joinPath($("path-input").value, name) }));
+});
+
+$("btn-upload").addEventListener("click", () => $("upload-input").click());
+$("upload-input").addEventListener("change", async (ev) => {
+  const remote = $("remote-select").value;
+  const dir = $("path-input").value;
+  const files = Array.from(ev.target.files ?? []);
+  ev.target.value = "";
+  if (!remote || files.length === 0) return;
+  await runOp("アップロード", async () => {
+    for (const [i, file] of files.entries()) {
+      browseMsg(`アップロード中 (${i + 1}/${files.length}): ${file.name}`);
+      const data = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result).split(",")[1] ?? "");
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(file);
+      });
+      await invoke("upload_file", { remote, dir, name: file.name, data });
+    }
+    return `${files.length} 件`;
+  });
 });
 
 // --- 同期(ジョブごとにカードを表示。同じ内容のジョブも同時に複数実行できる) ---

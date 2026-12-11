@@ -25,13 +25,17 @@
           <select id="remote-select"></select>
           <button id="btn-up" title="一つ上のフォルダへ">↑ 上へ</button>
           <button id="btn-list">一覧取得</button>
+          <button id="btn-mkdir" title="新しいフォルダを作る">＋ フォルダ</button>
+          <button id="btn-upload" title="ファイルをアップロード">⬆ アップロード</button>
+          <input id="upload-input" type="file" multiple hidden />
         </div>
         <div class="row">
           <input id="path-input" type="text" placeholder="パス(空欄でルート)" value="" />
         </div>
+        <p id="browse-msg" class="note"></p>
         <div class="table-wrap">
           <table class="file-table">
-            <thead><tr><th>名前</th><th>種別</th><th>サイズ</th><th>更新日時</th></tr></thead>
+            <thead><tr><th>名前</th><th>種別</th><th>サイズ</th><th>更新日時</th><th>操作</th></tr></thead>
             <tbody id="file-list"></tbody>
           </table>
         </div>
@@ -87,6 +91,17 @@
       </section>
     </main>
   </div>
+  <dialog id="dlg">
+    <form method="dialog">
+      <h2 id="dlg-title"></h2>
+      <p id="dlg-message"></p>
+      <input id="dlg-input" type="text" />
+      <div class="dlg-buttons">
+        <button value="cancel" id="dlg-cancel">キャンセル</button>
+        <button value="ok" id="dlg-ok">OK</button>
+      </div>
+    </form>
+  </dialog>
   <script src="main.js"></script>
 </body>
 </html>
