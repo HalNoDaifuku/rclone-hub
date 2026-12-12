@@ -179,6 +179,17 @@ await step("ブラウズ: リモートを押すと中身を見られる", async 
     document.getElementById('btn-list').click();
   })()`);
   await waitFor(async () => (await text("file-list")).includes("a.txt"), 30_000, "a.txt が一覧に出る");
+  const row = await js(`Array.from(document.querySelectorAll('#file-list tr')).find(t => t.textContent.includes('a.txt')).textContent`);
+  assert(row.includes("6 B"), `サイズが読みやすい形式で出ていない: ${row}`);
+  await js(`(() => { const f = document.getElementById('file-filter'); f.value = 'zzz'; f.dispatchEvent(new Event('input')); })()`);
+  assert((await text("file-list")).includes("該当するファイルがありません"), "絞り込みが効かない");
+  await js(`(() => { const f = document.getElementById('file-filter'); f.value = 'A.T'; f.dispatchEvent(new Event('input')); })()`);
+  assert((await text("file-list")).includes("a.txt"), "絞り込み(大文字小文字を区別しない)が効かない");
+  await js(`(() => { const f = document.getElementById('file-filter'); f.value = ''; f.dispatchEvent(new Event('input')); })()`);
+  // 選択すると一括操作バーが出る
+  await js(`document.querySelector('#file-list input[type=checkbox]').click()`);
+  assert(await js(`!document.getElementById('bulk-bar').hidden && document.getElementById('bulk-count').textContent.includes('1')`), "選択しても一括操作バーが出ない");
+  await js(`document.getElementById('bulk-clear').click()`);
   const crumb = await text("breadcrumb");
   assert(crumb.startsWith("local:/") && crumb.endsWith("src") && crumb.includes("data/data"), `フルパスが表示されていない: ${crumb}`);
   shot("03-browse");

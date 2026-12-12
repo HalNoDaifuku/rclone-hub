@@ -129,6 +129,7 @@ function renderRemoteGrid() {
 function openRemote(name) {
   $("remote-select").value = name;
   $("path-input").value = "";
+  $("file-filter").value = "";
   $("remote-grid").hidden = true;
   $("browser-panel").hidden = false;
   browseMsg("");
@@ -144,7 +145,7 @@ function closeRemote() {
 function messageRow(text) {
   const tr = document.createElement("tr");
   const td = document.createElement("td");
-  td.colSpan = 4;
+  td.colSpan = 5;
   td.textContent = text;
   tr.appendChild(td);
   return tr;
@@ -207,6 +208,178 @@ function renderBreadcrumb(remote, path) {
   bc.title = `${remote}:${path}`;
 }
 
+// --- 一覧の表示(並び替え・絞り込み・選択) ---
+let listing = { remote: "", path: "", files: [] };
+let sortKey = "name";
+let sortDir = 1; // 1=昇順, -1=降順
+const selected = new Set(); // 選択中の項目のフルパス
+
+function formatSize(n) {
+  if (n < 0) return "-";
+  if (n < 1024) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
+}
+
+function formatDate(s) {
+  const d = new Date(s);
+  if (!s || Number.isNaN(d.getTime())) return s ?? "";
+  const p = (x) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function sortedFiles() {
+  const q = $("file-filter").value.trim().toLowerCase();
+  const files = listing.files.filter((f) => !q || f.Name.toLowerCase().includes(q));
+  const kindOf = (f) => (f.IsDir ? "" : (f.Name.split(".").pop() ?? "").toLowerCase());
+  const cmp = {
+    name: (a, b) => a.Name.localeCompare(b.Name, "ja", { numeric: true, sensitivity: "base" }),
+    kind: (a, b) => kindOf(a).localeCompare(kindOf(b)) || a.Name.localeCompare(b.Name, "ja", { numeric: true }),
+    size: (a, b) => a.Size - b.Size,
+    mtime: (a, b) => String(a.ModTime ?? "").localeCompare(String(b.ModTime ?? "")),
+  }[sortKey];
+  // フォルダは常に先頭にまとめる
+  return files.sort((a, b) => (a.IsDir === b.IsDir ? sortDir * cmp(a, b) : a.IsDir ? -1 : 1));
+}
+
+function updateBulkBar() {
+  const n = selected.size;
+  $("bulk-bar").hidden = n === 0;
+  $("bulk-count").textContent = `${n} 件選択中`;
+  const all = $("select-all");
+  const visible = sortedFiles();
+  all.checked = visible.length > 0 && visible.every((f) => selected.has(joinPath(listing.path, f.Name)));
+}
+
+function updateSortIndicators() {
+  for (const th of document.querySelectorAll("th.sortable")) {
+    const ind = th.querySelector(".sort-ind");
+    ind.replaceChildren();
+    if (th.dataset.sort === sortKey) ind.appendChild(iconEl(sortDir === 1 ? "icon-arrow-up" : "icon-arrow-down"));
+  }
+}
+
+function renderList() {
+  const { remote, path } = listing;
+  const tbody = $("file-list");
+  tbody.replaceChildren();
+  updateSortIndicators();
+  const files = sortedFiles();
+  if (listing.files.length === 0) tbody.appendChild(messageRow("(空です)"));
+  else if (files.length === 0) tbody.appendChild(messageRow("(該当するファイルがありません)"));
+  for (const f of files) {
+    const tr = document.createElement("tr");
+    const full = joinPath(path, f.Name);
+
+    const check = document.createElement("td");
+    check.className = "check-col";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = selected.has(full);
+    box.addEventListener("change", () => {
+      if (box.checked) selected.add(full);
+      else selected.delete(full);
+      tr.classList.toggle("selected", box.checked);
+      updateBulkBar();
+    });
+    box.addEventListener("click", (ev) => ev.stopPropagation()); // 行クリック(フォルダを開く)と区別する
+    check.appendChild(box);
+
+    // ファイル名は外部由来の文字列なので、HTMLとして解釈させず textContent で入れる
+    const name = document.createElement("td");
+    name.className = "name-cell";
+    const label = document.createElement("span");
+    label.textContent = f.Name;
+    name.append(fileIcon(f), label);
+
+    const kind = cell(f.IsDir ? "フォルダ" : "ファイル");
+    kind.classList.add("col-kind");
+    const size = cell(f.IsDir ? "-" : formatSize(f.Size));
+    size.classList.add("num");
+    size.title = f.IsDir ? "" : `${f.Size} バイト`;
+    tr.append(check, name, kind, size, cell(formatDate(f.ModTime)));
+    tr.classList.toggle("selected", selected.has(full));
+    tr._entry = { remote, full, f };
+    tr.title = `${remote}:${full}`; // ホバーでフルパスが見える
+    if (f.IsDir) {
+      tr.classList.add("is-dir");
+      tr.addEventListener("click", () => {
+        $("path-input").value = full;
+        listCurrent();
+      });
+    }
+    tbody.appendChild(tr);
+  }
+  updateBulkBar();
+}
+
+for (const th of document.querySelectorAll("th.sortable")) {
+  th.addEventListener("click", () => {
+    if (sortKey === th.dataset.sort) sortDir = -sortDir;
+    else {
+      sortKey = th.dataset.sort;
+      sortDir = 1;
+    }
+    renderList();
+  });
+}
+$("file-filter").addEventListener("input", renderList);
+$("select-all").addEventListener("change", (ev) => {
+  for (const f of sortedFiles()) {
+    const full = joinPath(listing.path, f.Name);
+    if (ev.target.checked) selected.add(full);
+    else selected.delete(full);
+  }
+  renderList();
+});
+
+// 選択した項目をまとめて操作する
+function selectedEntries() {
+  return listing.files
+    .map((f) => ({ f, full: joinPath(listing.path, f.Name) }))
+    .filter((e) => selected.has(e.full));
+}
+$("bulk-clear").addEventListener("click", () => {
+  selected.clear();
+  renderList();
+});
+$("bulk-delete").addEventListener("click", async () => {
+  const items = selectedEntries();
+  if (items.length === 0) return;
+  const ok = await askDialog({
+    title: `${items.length} 件を削除しますか?`,
+    message: "フォルダは中身ごと削除されます。元に戻せません。",
+    okLabel: "削除",
+  });
+  if (!ok) return;
+  const remote = listing.remote;
+  await runOp("削除", async () => {
+    let failed = 0;
+    for (const { f, full } of items) {
+      try {
+        await invoke("delete_entry", { remote, path: full, isDir: f.IsDir });
+      } catch (e) {
+        failed++;
+        console.error(e);
+      }
+    }
+    if (failed) throw new Error(`${failed} 件を削除できませんでした`);
+    return `${items.length} 件`;
+  });
+});
+$("bulk-download").addEventListener("click", async () => {
+  const items = selectedEntries();
+  for (const { f, full } of items) await downloadEntry(listing.remote, full, f.Name, f.IsDir);
+  selected.clear();
+  renderList();
+});
+
 let listSeq = 0; // 古い一覧取得の結果が新しい結果を上書きしないようにする
 async function listCurrent() {
   const seq = ++listSeq;
@@ -214,6 +387,8 @@ async function listCurrent() {
   const path = $("path-input").value;
   const tbody = $("file-list");
   renderBreadcrumb(remote, path);
+  selected.clear();
+  updateBulkBar();
   tbody.replaceChildren(messageRow("読み込み中..."));
   if (!remote) {
     tbody.replaceChildren(messageRow("リモートがありません。rclone の設定を確認してください。"));
@@ -222,29 +397,8 @@ async function listCurrent() {
   try {
     const files = await invoke("list_path", { remote, path });
     if (seq !== listSeq) return;
-    tbody.replaceChildren();
-    if (files.length === 0) tbody.appendChild(messageRow("(空です)"));
-    for (const f of files) {
-      const tr = document.createElement("tr");
-      // ファイル名は外部由来の文字列なので、HTMLとして解釈させず textContent で入れる
-      const name = document.createElement("td");
-      name.className = "name-cell";
-      const label = document.createElement("span");
-      label.textContent = f.Name; // textContent で入れる(HTMLとして解釈させない)
-      name.append(fileIcon(f), label);
-      const full = joinPath(path, f.Name);
-      tr.append(name, cell(f.IsDir ? "フォルダ" : "ファイル"), cell(f.IsDir ? "-" : String(f.Size)), cell(f.ModTime ?? ""));
-      tr._entry = { remote, full, f };
-      tr.title = `${remote}:${full}`; // ホバーでフルパスが見える
-      if (f.IsDir) {
-        tr.classList.add("is-dir");
-        tr.addEventListener("click", () => {
-          $("path-input").value = full;
-          listCurrent();
-        });
-      }
-      tbody.appendChild(tr);
-    }
+    listing = { remote, path, files };
+    renderList();
   } catch (e) {
     if (seq !== listSeq) return;
     tbody.replaceChildren(messageRow(`エラー: ${e}`));

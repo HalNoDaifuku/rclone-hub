@@ -40,13 +40,26 @@
           </div>
           <div class="row">
             <input id="path-input" type="text" placeholder="パス(空欄でルート)" value="" />
+            <input id="file-filter" type="search" placeholder="名前で絞り込み" />
+          </div>
+          <div id="bulk-bar" class="bulk-bar" hidden>
+            <span id="bulk-count"></span>
+            <button id="bulk-download" class="desktop-only"><i class="icon-download"></i> ダウンロード</button>
+            <button id="bulk-delete" class="danger"><i class="icon-trash-2"></i> 削除</button>
+            <button id="bulk-clear">選択を解除</button>
           </div>
           <p id="browse-msg" class="note"></p>
           <div id="transfer-list"></div>
           <p class="note hint"><span class="desktop-only">右クリック</span><span class="mobile-only">長押し</span>でダウンロード・名前変更・削除ができます。</p>
           <div class="table-wrap">
             <table class="file-table">
-              <thead><tr><th>名前</th><th>種別</th><th>サイズ</th><th>更新日時</th></tr></thead>
+              <thead><tr>
+                <th class="check-col"><input type="checkbox" id="select-all" title="すべて選択" /></th>
+                <th class="sortable" data-sort="name">名前 <span class="sort-ind"></span></th>
+                <th class="sortable col-kind" data-sort="kind">種別 <span class="sort-ind"></span></th>
+                <th class="sortable" data-sort="size">サイズ <span class="sort-ind"></span></th>
+                <th class="sortable" data-sort="mtime">更新日時 <span class="sort-ind"></span></th>
+              </tr></thead>
               <tbody id="file-list"></tbody>
             </table>
           </div>

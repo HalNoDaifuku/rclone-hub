@@ -188,3 +188,19 @@ dialog input[type=text] { width: 100%; padding: 8px; box-sizing: border-box; mar
 
 /* hidden属性を、display指定のあるクラスより優先させる */
 [hidden] { display: none !important; }
+
+/* 一覧: 並び替え・選択・一括操作 */
+.file-table th.sortable { cursor: pointer; user-select: none; }
+.file-table th.sortable:hover { background: #e2e6f3; }
+.sort-ind i { font-size: 12px; margin: 0 !important; }
+.check-col { width: 32px; padding-right: 0 !important; }
+.file-table input[type=checkbox] { width: 16px; height: 16px; cursor: pointer; }
+.file-table tr.selected { background: #e8edff; }
+.file-table td.num { white-space: nowrap; text-align: right; }
+.file-table th:nth-child(4) { text-align: right; }
+#file-filter { max-width: 220px; }
+.bulk-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; background: #e8edff; border-radius: 8px; margin-bottom: 8px; font-size: 13px; }
+.bulk-bar button { padding: 5px 10px; border: none; border-radius: 6px; background: #6c8cff; color: #fff; cursor: pointer; }
+.bulk-bar button.danger { background: #e5534b; }
+.bulk-bar #bulk-clear { background: #cfd6f0; color: #333; }
+body.mobile .col-kind { display: none; }
