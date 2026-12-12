@@ -242,6 +242,16 @@ await step("ファイル操作: フォルダ作成・アップロード・名前
   assert((await ls(dir)).join() === "renamed.txt,sub", `ファイル名変更後の一覧が違う: ${await ls(dir)}`);
   await invoke("rename_entry", { remote: r, from: `${dir}/sub`, to: `${dir}/sub2`, isDir: true });
   assert((await ls(dir)).join() === "renamed.txt,sub2", `フォルダ名変更後の一覧が違う: ${await ls(dir)}`);
+  // 分割アップロード(大きなファイル用): 3回に分けて送り、つなげた内容になる
+  const up = await invoke("upload_begin");
+  for (const part of ["AAA", "BBB", "CCC"]) {
+    await invoke("upload_chunk", { id: up, data: Buffer.from(part).toString("base64") });
+  }
+  await invoke("upload_finish", { id: up, remote: r, dir, name: "chunked.txt" });
+  const chunked = await invoke("read_file", { remote: r, path: `${dir}/chunked.txt` });
+  assert(Buffer.from(chunked, "base64").toString() === "AAABBBCCC", "分割アップロードの内容が一致しない");
+  assert(await invoke("upload_chunk", { id: "../etc", data: "" }).then(() => false, () => true), "不正なアップロードIDを拒否していない");
+  await invoke("delete_entry", { remote: r, path: `${dir}/chunked.txt`, isDir: false });
   const got = await invoke("read_file", { remote: r, path: `${dir}/renamed.txt` });
   assert(got === b64, "ダウンロードした内容が一致しない");
   await invoke("delete_entry", { remote: r, path: `${dir}/renamed.txt`, isDir: false });

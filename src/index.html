@@ -35,12 +35,14 @@
             <button id="btn-list" title="再読み込み"><i class="icon-refresh-cw"></i> 一覧取得</button>
             <button id="btn-mkdir" title="新しいフォルダを作る"><i class="icon-folder-plus"></i> フォルダ</button>
             <button id="btn-upload" title="ファイルをアップロード"><i class="icon-upload"></i> アップロード</button>
+            <button id="btn-upload-dir" class="desktop-only" title="フォルダをアップロード"><i class="icon-folder-up"></i> フォルダを送る</button>
             <input id="upload-input" type="file" multiple hidden />
           </div>
           <div class="row">
             <input id="path-input" type="text" placeholder="パス(空欄でルート)" value="" />
           </div>
           <p id="browse-msg" class="note"></p>
+          <div id="transfer-list"></div>
           <p class="note hint"><span class="desktop-only">右クリック</span><span class="mobile-only">長押し</span>でダウンロード・名前変更・削除ができます。</p>
           <div class="table-wrap">
             <table class="file-table">

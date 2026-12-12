@@ -323,8 +323,10 @@ function showMenu(x, y, entry) {
   const items = [];
   if (f.IsDir) {
     items.push(["icon-folder-open", "開く", () => { $("path-input").value = full; listCurrent(); }]);
-  } else {
-    items.push(["icon-download", "ダウンロード", () => downloadEntry(remote, full, f.Name)]);
+  }
+  // フォルダのダウンロードはデスクトップのみ(スマホは1ファイルずつ)
+  if (!f.IsDir || !isMobile()) {
+    items.push(["icon-download", "ダウンロード", () => downloadEntry(remote, full, f.Name, f.IsDir)]);
   }
   items.push(["icon-clipboard-copy", "パスをコピー", () => copyPath(`${remote}:${full}`)]);
   items.push(["icon-pencil", "名前変更", () => renameEntry(remote, full, f)]);
@@ -428,14 +430,19 @@ async function deleteEntry(remote, full, f) {
   await runOp("削除", () => invoke("delete_entry", { remote, path: full, isDir: f.IsDir }));
 }
 
-async function downloadEntry(remote, full, name) {
+async function downloadEntry(remote, full, name, isDir = false) {
+  if (!isMobile()) {
+    // デスクトップ: ダウンロードフォルダへ、rcloneが直接保存する(進捗つき)
+    try {
+      browseMsg("");
+      await startTransferJob("download", remote, full, "", isDir);
+    } catch (e) {
+      browseMsg(`ダウンロードを開始できません: ${e}`);
+    }
+    return;
+  }
   browseMsg("ダウンロード中...");
   try {
-    if (!isMobile()) {
-      const saved = await invoke("download_file", { remote, path: full });
-      browseMsg(`保存しました: ${saved}`);
-      return;
-    }
     const b64 = await invoke("read_file", { remote, path: full });
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
@@ -468,7 +475,72 @@ $("btn-mkdir").addEventListener("click", async () => {
   await runOp("フォルダ作成", () => invoke("make_dir", { remote, path: joinPath($("path-input").value, name) }));
 });
 
-$("btn-upload").addEventListener("click", () => $("upload-input").click());
+// --- アップロード ---
+// デスクトップ: OSのファイル選択ダイアログで選び、rcloneが直接送る(大きなファイルもOK、進捗つき)。
+// スマホ: ファイルを数MBずつに分けて送る(全体をメモリに載せない)。
+async function startTransferJob(direction, remote, path, local, isDir) {
+  const [id, title] = await invoke("start_transfer", { direction, remote, path, local, isDir });
+  const job = jobFor(id, "transfer");
+  job.card.querySelector(".job-title").textContent = `#${id} ${title}`;
+}
+
+async function uploadLocalPaths(paths) {
+  const remote = $("remote-select").value;
+  const dir = $("path-input").value;
+  if (!remote || paths.length === 0) return;
+  browseMsg("");
+  for (const local of paths) {
+    try {
+      await startTransferJob("upload", remote, dir, local, false);
+    } catch (e) {
+      browseMsg(`アップロードを開始できません: ${e}`);
+    }
+  }
+}
+
+const CHUNK_BYTES = 3 * 1024 * 1024;
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] ?? "");
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+async function uploadFileInChunks(remote, dir, file, onProgress) {
+  const id = await invoke("upload_begin");
+  try {
+    for (let off = 0; off < file.size; off += CHUNK_BYTES) {
+      await invoke("upload_chunk", { id, data: await blobToBase64(file.slice(off, off + CHUNK_BYTES)) });
+      onProgress(Math.min(off + CHUNK_BYTES, file.size) / file.size);
+    }
+    await invoke("upload_finish", { id, remote, dir, name: file.name });
+  } catch (e) {
+    await invoke("upload_abort", { id }).catch(() => {});
+    throw e;
+  }
+}
+
+$("btn-upload").addEventListener("click", async () => {
+  if (isMobile()) return $("upload-input").click();
+  const picked = await window.__TAURI__.dialog.open({ multiple: true, directory: false, title: "アップロードするファイルを選択" });
+  if (picked) await uploadLocalPaths(Array.isArray(picked) ? picked : [picked]);
+});
+
+$("btn-upload-dir").addEventListener("click", async () => {
+  const picked = await window.__TAURI__.dialog.open({ multiple: false, directory: true, title: "アップロードするフォルダを選択" });
+  if (!picked) return;
+  const remote = $("remote-select").value;
+  try {
+    await startTransferJob("upload", remote, $("path-input").value, picked, true);
+  } catch (e) {
+    browseMsg(`アップロードを開始できません: ${e}`);
+  }
+});
+
+// スマホ: ファイル選択(<input type=file>)
 $("upload-input").addEventListener("change", async (ev) => {
   const remote = $("remote-select").value;
   const dir = $("path-input").value;
@@ -477,14 +549,9 @@ $("upload-input").addEventListener("change", async (ev) => {
   if (!remote || files.length === 0) return;
   await runOp("アップロード", async () => {
     for (const [i, file] of files.entries()) {
-      browseMsg(`アップロード中 (${i + 1}/${files.length}): ${file.name}`);
-      const data = await new Promise((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result).split(",")[1] ?? "");
-        r.onerror = () => reject(r.error);
-        r.readAsDataURL(file);
-      });
-      await invoke("upload_file", { remote, dir, name: file.name, data });
+      const head = `アップロード中 (${i + 1}/${files.length}) ${file.name}`;
+      browseMsg(head);
+      await uploadFileInChunks(remote, dir, file, (p) => browseMsg(`${head} ${Math.round(p * 100)}%`));
     }
     return `${files.length} 件`;
   });
@@ -608,7 +675,7 @@ function addLog(job, text) {
   job.log.scrollTop = job.log.scrollHeight;
 }
 
-function createJobCard(id, title, watch) {
+function createJobCard(id, title, watch, container = $("job-list")) {
   const card = document.createElement("div");
   card.className = "job-card";
   card.dataset.jobId = String(id);
@@ -634,7 +701,7 @@ function createJobCard(id, title, watch) {
   const log = document.createElement("pre");
   log.className = "log-box";
   card.append(head, progress, log);
-  $("job-list").prepend(card);
+  container.prepend(card);
 
   const job = { card, log, progress, stateEl: state, stopBtn, closeBtn, state: "running" };
   stopBtn.addEventListener("click", async () => {
@@ -664,12 +731,14 @@ function setJobState(job, state) {
 }
 
 // イベントはジョブ作成より先に届くことがあるので、カードが無ければ作る
-function jobFor(id) {
-  return jobs.get(id) ?? createJobCard(id, "", false);
+function jobFor(id, kind = "sync") {
+  if (jobs.has(id)) return jobs.get(id);
+  const container = kind === "transfer" ? $("transfer-list") : $("job-list");
+  return createJobCard(id, "", false, container);
 }
 
 listen("sync-progress", ({ payload }) => {
-  const job = jobFor(payload.id);
+  const job = jobFor(payload.id, payload.job);
   if (payload.kind === "stats") {
     job.progress.textContent = payload.line;
   } else {
@@ -677,8 +746,10 @@ listen("sync-progress", ({ payload }) => {
   }
 });
 listen("sync-state", ({ payload }) => {
-  const job = jobFor(payload.id);
+  const job = jobFor(payload.id, payload.job);
   setJobState(job, payload.state);
+  // アップロード/ダウンロードが終わったら、一覧を最新にする
+  if (payload.job === "transfer" && payload.state === "done" && !$("browser-panel").hidden) listCurrent();
   if (!ACTIVE_STATES.includes(payload.state)) {
     addLog(job, `--- ${STATE_LABEL[payload.state] ?? payload.state} ---`);
   }

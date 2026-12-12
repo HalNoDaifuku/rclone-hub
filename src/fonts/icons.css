@@ -20,6 +20,7 @@
 .icon-folder::before { content: "\e0d7"; }
 .icon-folder-open::before { content: "\e247"; }
 .icon-folder-plus::before { content: "\e0d9"; }
+.icon-folder-up::before { content: "\e33d"; }
 .icon-globe::before { content: "\e0e8"; }
 .icon-hard-drive::before { content: "\e0ed"; }
 .icon-layers::before { content: "\e529"; }

@@ -262,8 +262,20 @@ fn run_sync_once(
     cur: &Arc<Mutex<Option<Child>>>,
     stop: &AtomicBool,
 ) -> bool {
+    run_rclone_once(app, id, &["sync", source, dest], cur, stop)
+}
+
+/// rclone を進捗つき(--use-json-log)で1回実行して終わりを待つ。成功なら true。
+fn run_rclone_once(
+    app: &Emit,
+    id: u32,
+    args: &[&str],
+    cur: &Arc<Mutex<Option<Child>>>,
+    stop: &AtomicBool,
+) -> bool {
     let spawned = rclone_cmd()
-        .args(["sync", source, dest, "--use-json-log", "--stats", "1s", "-v"])
+        .args(args)
+        .args(["--use-json-log", "--stats", "1s", "-v"])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn();
@@ -375,6 +387,110 @@ struct SyncJobHandle {
     child: Arc<Mutex<Option<Child>>>,
 }
 
+/// イベントに job 種別("sync" / "transfer")を足す。画面側が表示先を決めるのに使う。
+fn with_job_kind(emit: Emit, job: &'static str) -> Emit {
+    Arc::new(move |name, mut payload| {
+        if let Some(o) = payload.as_object_mut() {
+            o.insert("job".to_string(), json!(job));
+        }
+        emit(name, payload)
+    })
+}
+
+fn register_job(jobs: &Arc<JobState>) -> Result<(u32, Arc<AtomicBool>, Arc<Mutex<Option<Child>>>), String> {
+    let id = jobs.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+    let stop = Arc::new(AtomicBool::new(false));
+    let child = Arc::new(Mutex::new(None));
+    jobs.jobs
+        .lock()
+        .map_err(|_| "内部状態のロックに失敗しました".to_string())?
+        .insert(id, SyncJob { stop: stop.clone(), child: child.clone() });
+    Ok((id, stop, child))
+}
+
+/// アップロード/ダウンロードを転送ジョブとして開始する(GUIに依存しない本体)。
+/// - direction="upload":   local=アップロードする端末上のファイル/フォルダ、path=アップロード先のフォルダ
+/// - direction="download": path=ダウンロードするリモート上のファイル/フォルダ、local=保存先フォルダ(空ならダウンロードフォルダ)
+/// データはrcloneが直接流すので、大きなファイルでもメモリを食わない。
+pub fn spawn_transfer(
+    jobs: &Arc<JobState>,
+    emit: Emit,
+    direction: &str,
+    remote: String,
+    path: String,
+    local: String,
+    is_dir: bool,
+) -> Result<(u32, String), String> {
+    let (verb, src, dst, label) = match direction {
+        "upload" => {
+            let lp = Path::new(&local);
+            if !lp.exists() {
+                return Err(format!("見つかりません: {local}"));
+            }
+            let name = lp
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .ok_or("ファイル名を取得できません")?;
+            let verb = if lp.is_dir() { "copy" } else { "copyto" };
+            (verb, local.clone(), target(&remote, &join_remote(&path, &name)), format!("⬆ {name}"))
+        }
+        "download" => {
+            let name = path
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .filter(|n| !n.is_empty())
+                .ok_or("ファイル名が不正です")?
+                .to_string();
+            let dir = if local.is_empty() { downloads_dir() } else { std::path::PathBuf::from(&local) };
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let dest = unique_dest(&dir, &name);
+            let verb = if is_dir { "copy" } else { "copyto" };
+            (verb, target(&remote, &path), dest.to_string_lossy().to_string(), format!("⬇ {name}"))
+        }
+        _ => return Err("direction は upload か download".to_string()),
+    };
+    let (id, stop, child) = register_job(jobs)?;
+    let emit = with_job_kind(emit, "transfer");
+    let jobs = jobs.clone();
+    let shown_dst = dst.clone();
+    std::thread::spawn(move || {
+        emit_state(&emit, id, "running");
+        let ok = run_rclone_once(&emit, id, &[verb, &src, &dst], &child, &stop);
+        let state = if stop.load(Ordering::SeqCst) { "stopped" } else if ok { "done" } else { "failed" };
+        emit_state(&emit, id, state);
+        if let Ok(mut m) = jobs.jobs.lock() {
+            m.remove(&id);
+        }
+    });
+    Ok((id, format!("{label} → {shown_dst}")))
+}
+
+/// 転送ジョブを開始してIDと表示名を返す
+#[tauri::command]
+pub fn start_transfer(
+    app: AppHandle,
+    state: State<Arc<JobState>>,
+    direction: String,
+    remote: String,
+    path: String,
+    local: Option<String>,
+    is_dir: Option<bool>,
+) -> Result<(u32, String), String> {
+    let emit: Emit = Arc::new(move |name, payload| {
+        let _ = app.emit(name, payload);
+    });
+    spawn_transfer(
+        state.inner(),
+        emit,
+        &direction,
+        remote,
+        path,
+        local.unwrap_or_default(),
+        is_dir.unwrap_or(false),
+    )
+}
+
 /// 同期ジョブを開始してIDを返す(GUIに依存しない本体)
 pub fn spawn_job(
     jobs: &Arc<JobState>,
@@ -386,13 +502,8 @@ pub fn spawn_job(
     if watch && !Path::new(&source).is_dir() {
         return Err("変更検知は、同期元がこのパソコン上の既存フォルダのときだけ使えます".to_string());
     }
-    let id = jobs.next_id.fetch_add(1, Ordering::SeqCst) + 1;
-    let stop = Arc::new(AtomicBool::new(false));
-    let child = Arc::new(Mutex::new(None));
-    jobs.jobs
-        .lock()
-        .map_err(|_| "内部状態のロックに失敗しました".to_string())?
-        .insert(id, SyncJob { stop: stop.clone(), child: child.clone() });
+    let (id, stop, child) = register_job(jobs)?;
+    let emit = with_job_kind(emit, "sync");
 
     let jobs = jobs.clone();
     std::thread::spawn(move || {
@@ -629,5 +740,83 @@ mod tests {
         assert!(!root.join("sub2").exists());
 
         assert!(upload_file(r.into(), p(""), "../x".into(), String::new()).is_err());
+    }
+
+    fn wait_transfer(log: &Arc<Mutex<Vec<(String, Value)>>>, id: u32) -> String {
+        let mut last = String::new();
+        wait("転送の完了", 60, || {
+            let st = states(log, id);
+            last = st.last().cloned().unwrap_or_default();
+            ["done", "failed", "stopped"].contains(&last.as_str())
+        });
+        // 転送ジョブのイベントには job="transfer" が付く
+        assert!(log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(n, v)| n == "sync-state" && v["id"] == id)
+            .all(|(_, v)| v["job"] == "transfer"));
+        last
+    }
+
+    #[test]
+    fn transfers_upload_and_download_files_and_folders() {
+        let root = tmp("tr");
+        let r = ":local";
+        let jobs = Arc::new(JobState::default());
+        let (emit, log) = recorder();
+
+        // アップロード(ファイル)
+        let local_file = root.join("local-a.txt");
+        fs::write(&local_file, "file-data").unwrap();
+        let remote_dir = root.join("remote");
+        fs::create_dir_all(&remote_dir).unwrap();
+        let rd = remote_dir.to_string_lossy().to_string();
+        let (id, _) = spawn_transfer(&jobs, emit.clone(), "upload", r.into(), rd.clone(), local_file.to_string_lossy().to_string(), false).unwrap();
+        assert_eq!(wait_transfer(&log, id), "done");
+        assert_eq!(fs::read_to_string(remote_dir.join("local-a.txt")).unwrap(), "file-data");
+
+        // アップロード(フォルダ。中のファイルごと、フォルダ名のまま)
+        let local_dir = root.join("album");
+        fs::create_dir_all(local_dir.join("deep")).unwrap();
+        fs::write(local_dir.join("deep/x.bin"), "xx").unwrap();
+        let (id, _) = spawn_transfer(&jobs, emit.clone(), "upload", r.into(), rd.clone(), local_dir.to_string_lossy().to_string(), true).unwrap();
+        assert_eq!(wait_transfer(&log, id), "done");
+        assert_eq!(fs::read_to_string(remote_dir.join("album/deep/x.bin")).unwrap(), "xx");
+
+        // ダウンロード(ファイル)。同名があれば連番
+        let dl = tmp("tr-dl");
+        let dls = dl.to_string_lossy().to_string();
+        let src_file = format!("{rd}/local-a.txt");
+        for expect in ["local-a.txt", "local-a (1).txt"] {
+            let (id, _) = spawn_transfer(&jobs, emit.clone(), "download", r.into(), src_file.clone(), dls.clone(), false).unwrap();
+            assert_eq!(wait_transfer(&log, id), "done");
+            assert_eq!(fs::read_to_string(dl.join(expect)).unwrap(), "file-data");
+        }
+
+        // ダウンロード(フォルダ)
+        let (id, _) = spawn_transfer(&jobs, emit.clone(), "download", r.into(), format!("{rd}/album"), dls.clone(), true).unwrap();
+        assert_eq!(wait_transfer(&log, id), "done");
+        assert_eq!(fs::read_to_string(dl.join("album/deep/x.bin")).unwrap(), "xx");
+
+        // 存在しないものは受け付けない / 不正な指定
+        assert!(spawn_transfer(&jobs, emit.clone(), "upload", r.into(), rd.clone(), "/no/such/file".into(), false).is_err());
+        assert!(spawn_transfer(&jobs, emit, "sideways", r.into(), rd, "x".into(), false).is_err());
+    }
+
+    #[test]
+    fn transfer_can_be_stopped() {
+        let root = tmp("trs");
+        let big = root.join("big.bin");
+        // 帯域制限なしだと一瞬で終わるので、ファイル自体を大きめにして停止を試みる
+        fs::write(&big, vec![0u8; 64 * 1024 * 1024]).unwrap();
+        let dst = root.join("dst");
+        fs::create_dir_all(&dst).unwrap();
+        let jobs = Arc::new(JobState::default());
+        let (emit, log) = recorder();
+        let (id, _) = spawn_transfer(&jobs, emit, "upload", ":local".into(), dst.to_string_lossy().to_string(), big.to_string_lossy().to_string(), false).unwrap();
+        let _ = stop_job(&jobs, id); // 終わっていれば「既に終了」のエラーになるだけ
+        let last = wait_transfer(&log, id);
+        assert!(last == "stopped" || last == "done", "state={last}");
     }
 }

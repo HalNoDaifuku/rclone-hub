@@ -328,6 +328,67 @@ pub fn upload_file(
     result.map(|_| ())
 }
 
+// ---- 大きなファイルのアップロード(分割して送る) ----
+// 画面からは数MBずつに分けて送り、アプリ側で一時ファイルに書き足す。
+// 全体をメモリに載せないので、ファイルが大きくても使える。
+
+static UPLOAD_SEQ: AtomicU32 = AtomicU32::new(0);
+
+fn upload_tmp_path(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+    // "up-数字" の形だけを受け付ける(任意のパスを触らせない)
+    let ok = id.strip_prefix("up-").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    if !ok {
+        return Err("不正なアップロードIDです".to_string());
+    }
+    Ok(tmp_dir(app)?.join(id))
+}
+
+#[tauri::command(async)]
+pub fn upload_begin(app: AppHandle) -> Result<String, String> {
+    let id = format!("up-{}", UPLOAD_SEQ.fetch_add(1, Ordering::SeqCst) + 1);
+    std::fs::write(upload_tmp_path(&app, &id)?, b"").map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+#[tauri::command(async)]
+pub fn upload_chunk(app: AppHandle, id: String, data: String) -> Result<(), String> {
+    use base64::Engine;
+    use std::io::Write;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|e| format!("データの復号に失敗しました: {e}"))?;
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(upload_tmp_path(&app, &id)?)
+        .map_err(|e| e.to_string())?;
+    f.write_all(&bytes).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn upload_finish(app: AppHandle, id: String, remote: String, dir: String, name: String) -> Result<(), String> {
+    if name.contains('/') || name.contains('\\') || name.is_empty() {
+        return Err("ファイル名が不正です".to_string());
+    }
+    let file = upload_tmp_path(&app, &id)?;
+    let rclone = load(&app)?;
+    let result = rclone.call(
+        "operations/copyfile",
+        &json!({
+            "srcFs": tmp_dir(&app)?.to_string_lossy(), "srcRemote": id,
+            "dstFs": fs_of(&remote, &dir), "dstRemote": name,
+        }),
+    );
+    let _ = std::fs::remove_file(&file);
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    result.map(|_| ())
+}
+
+#[tauri::command(async)]
+pub fn upload_abort(app: AppHandle, id: String) -> Result<(), String> {
+    let _ = std::fs::remove_file(upload_tmp_path(&app, &id)?);
+    Ok(())
+}
+
 /// ダウンロード用: ファイルを一時フォルダへコピーし、中身をbase64で返す。
 /// 画面側で共有/保存する。メモリを使うので大きなファイルは断る。
 #[tauri::command(async)]

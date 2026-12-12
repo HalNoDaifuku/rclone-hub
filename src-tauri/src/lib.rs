@@ -36,6 +36,7 @@ pub fn run() {
             desktop::rename_entry,
             desktop::upload_file,
             desktop::download_file,
+            desktop::start_transfer,
             desktop::start_mount,
             desktop::stop_mount,
         ]);
@@ -54,6 +55,10 @@ pub fn run() {
         mobile::delete_entry,
         mobile::rename_entry,
         mobile::upload_file,
+        mobile::upload_begin,
+        mobile::upload_chunk,
+        mobile::upload_finish,
+        mobile::upload_abort,
         mobile::read_file,
     ]);
 
