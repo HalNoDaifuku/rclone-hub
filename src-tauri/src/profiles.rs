@@ -1,0 +1,200 @@
+//! 保存した同期(プロファイル)の読み書き。デスクトップ専用。
+//! 設定フォルダの profiles.json に保存する。
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Profile {
+    /// 空なら新規。保存時に割り当てる
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub dest: String,
+    /// 同期元の変更を検知して自動で同期し続ける
+    #[serde(default)]
+    pub watch: bool,
+    /// アプリを起動したときに自動で開始する
+    #[serde(default)]
+    pub autostart: bool,
+}
+
+/// 保存ファイルを読む。無ければ空。壊れている場合は、上書きして消してしまわないようエラーにする。
+pub fn load(path: &Path) -> Result<Vec<Profile>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) if text.trim().is_empty() => Ok(Vec::new()),
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|e| format!("保存した同期の読み込みに失敗しました({}): {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("保存した同期を読めません: {e}")),
+    }
+}
+
+/// 途中で止まっても壊れないよう、一時ファイルに書いてから置き換える
+pub fn save_all(path: &Path, list: &[Profile]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+fn new_id(list: &[Profile]) -> String {
+    let base = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    (0u32..)
+        .map(|n| format!("p{}", base + n as u128))
+        .find(|id| !list.iter().any(|p| &p.id == id))
+        .unwrap()
+}
+
+/// 追加または更新(idが同じものは置き換え)。保存した内容(idつき)を返す。
+pub fn upsert(list: &mut Vec<Profile>, mut p: Profile) -> Result<Profile, String> {
+    p.name = p.name.trim().to_string();
+    p.source = p.source.trim().to_string();
+    p.dest = p.dest.trim().to_string();
+    if p.name.is_empty() {
+        return Err("名前を入力してください".to_string());
+    }
+    if p.source.is_empty() || p.dest.is_empty() {
+        return Err("同期元と同期先を入力してください".to_string());
+    }
+    if p.watch && !Path::new(&p.source).is_dir() {
+        return Err("変更検知は、同期元がこのパソコン上の既存フォルダのときだけ使えます".to_string());
+    }
+    if p.id.is_empty() {
+        p.id = new_id(list);
+        list.push(p.clone());
+    } else if let Some(slot) = list.iter_mut().find(|x| x.id == p.id) {
+        *slot = p.clone();
+    } else {
+        return Err("そのプロファイルは見つかりません".to_string());
+    }
+    Ok(p)
+}
+
+pub fn remove(list: &mut Vec<Profile>, id: &str) -> bool {
+    let before = list.len();
+    list.retain(|p| p.id != id);
+    list.len() != before
+}
+
+fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join("profiles.json"))
+}
+
+// 同時に書き込んで内容が食い違わないようにする
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+#[tauri::command(async)]
+pub fn list_profiles(app: AppHandle) -> Result<Vec<Profile>, String> {
+    load(&store_path(&app)?)
+}
+
+#[tauri::command(async)]
+pub fn save_profile(app: AppHandle, profile: Profile) -> Result<Profile, String> {
+    let _g = WRITE_LOCK.lock().map_err(|_| "ロックに失敗しました".to_string())?;
+    let path = store_path(&app)?;
+    let mut list = load(&path)?;
+    let saved = upsert(&mut list, profile)?;
+    save_all(&path, &list)?;
+    Ok(saved)
+}
+
+#[tauri::command(async)]
+pub fn delete_profile(app: AppHandle, id: String) -> Result<(), String> {
+    let _g = WRITE_LOCK.lock().map_err(|_| "ロックに失敗しました".to_string())?;
+    let path = store_path(&app)?;
+    let mut list = load(&path)?;
+    if !remove(&mut list, &id) {
+        return Err("そのプロファイルは見つかりません".to_string());
+    }
+    save_all(&path, &list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(name: &str) -> Profile {
+        Profile {
+            id: String::new(),
+            name: name.into(),
+            source: "remote:a".into(),
+            dest: "/tmp/b".into(),
+            watch: false,
+            autostart: true,
+        }
+    }
+
+    fn tmp_file(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rclonehub-prof-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d.join("profiles.json")
+    }
+
+    #[test]
+    fn missing_file_is_empty_and_roundtrip_works() {
+        let path = tmp_file("rt");
+        assert_eq!(load(&path).unwrap(), vec![]);
+        let mut list = vec![];
+        let a = upsert(&mut list, p("バックアップ")).unwrap();
+        let b = upsert(&mut list, p("素材")).unwrap();
+        assert_ne!(a.id, b.id);
+        save_all(&path, &list).unwrap();
+        assert_eq!(load(&path).unwrap(), list);
+        assert!(!path.with_extension("json.tmp").exists());
+    }
+
+    #[test]
+    fn upsert_updates_by_id_and_validates() {
+        let mut list = vec![];
+        let a = upsert(&mut list, p("A")).unwrap();
+        let mut edited = a.clone();
+        edited.name = "  A2 ".into();
+        edited.autostart = false;
+        let saved = upsert(&mut list, edited).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(saved.name, "A2");
+        assert!(!list[0].autostart);
+
+        assert!(upsert(&mut list, p("  ")).is_err());
+        let mut no_dest = p("x");
+        no_dest.dest = " ".into();
+        assert!(upsert(&mut list, no_dest).is_err());
+        let mut unknown = p("x");
+        unknown.id = "nope".into();
+        assert!(upsert(&mut list, unknown).is_err());
+        // 変更検知はローカルの既存フォルダのみ
+        let mut w = p("w");
+        w.watch = true;
+        assert!(upsert(&mut list, w.clone()).is_err());
+        w.source = std::env::temp_dir().to_string_lossy().to_string();
+        assert!(upsert(&mut list, w).is_ok());
+    }
+
+    #[test]
+    fn remove_and_corrupt_file() {
+        let mut list = vec![];
+        let a = upsert(&mut list, p("A")).unwrap();
+        assert!(remove(&mut list, &a.id));
+        assert!(!remove(&mut list, &a.id));
+
+        // 壊れたファイルはエラーにする(黙って空にして上書きしない)
+        let path = tmp_file("bad");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(load(&path).is_err());
+        // 古い形式(項目が足りない)でも読める
+        std::fs::write(&path, r#"[{"name":"n","source":"s","dest":"d"}]"#).unwrap();
+        let l = load(&path).unwrap();
+        assert!(!l[0].watch && !l[0].autostart && l[0].id.is_empty());
+    }
+}

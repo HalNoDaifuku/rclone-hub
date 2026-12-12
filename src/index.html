@@ -70,6 +70,14 @@
       <section id="view-sync" class="view desktop-only">
         <h1>同期(Sync)</h1>
         <p class="note">同期先は同期元と同じ内容になります(同期先にだけあるファイルは削除されます)。</p>
+
+        <h2>保存した同期</h2>
+        <div id="profile-list" class="profile-list"></div>
+
+        <h2 id="form-title">新しい同期</h2>
+        <div class="row">
+          <input id="profile-name" type="text" placeholder="名前(保存するときに使います)" />
+        </div>
         <div class="row">
           <input id="sync-source" type="text" placeholder="同期元 (例: remote:path または /local/path)" />
           <button class="pick-btn" data-target="sync-source" title="フォルダを選ぶ"><i class="icon-folder-open"></i> 選択</button>
@@ -83,6 +91,14 @@
           <input id="sync-watch" type="checkbox" />
           同期元の変更を検知して自動で同期し続ける(同期元がこのパソコンのフォルダのとき)
         </label>
+        <label class="row desktop-only watch-opt">
+          <input id="sync-autostart" type="checkbox" />
+          アプリを起動したときに、この同期を自動で開始する(保存したとき有効)
+        </label>
+        <div class="row">
+          <button id="btn-save-profile"><i class="icon-save"></i> 保存</button>
+          <button id="btn-clear-profile" class="secondary">入力をクリア</button>
+        </div>
         <p id="sync-msg" class="note"></p>
         <div id="job-list"></div>
       </section>

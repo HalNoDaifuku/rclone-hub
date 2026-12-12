@@ -3,6 +3,8 @@ mod types;
 // デスクトップ: rclone 実行ファイルを呼び出す / モバイル: librclone を直接呼び出す
 #[cfg(desktop)]
 mod desktop;
+#[cfg(desktop)]
+mod profiles;
 #[cfg(mobile)]
 mod mobile;
 
@@ -37,6 +39,9 @@ pub fn run() {
             desktop::upload_file,
             desktop::download_file,
             desktop::start_transfer,
+            profiles::list_profiles,
+            profiles::save_profile,
+            profiles::delete_profile,
             desktop::start_mount,
             desktop::stop_mount,
         ]);

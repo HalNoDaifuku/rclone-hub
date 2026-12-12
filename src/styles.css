@@ -204,3 +204,21 @@ dialog input[type=text] { width: 100%; padding: 8px; box-sizing: border-box; mar
 .bulk-bar button.danger { background: #e5534b; }
 .bulk-bar #bulk-clear { background: #cfd6f0; color: #333; }
 body.mobile .col-kind { display: none; }
+
+/* 保存した同期 */
+h2 { font-size: 15px; margin: 18px 0 8px; }
+.profile-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.profile-row { display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 8px; padding: 10px 12px; border-left: 4px solid #cfd6f0; flex-wrap: wrap; }
+.profile-row[data-state=running] { border-left-color: #6c8cff; }
+.profile-row[data-state=idle] { border-left-color: #e0a800; }
+.profile-row[data-state=done] { border-left-color: #3cb371; }
+.profile-row[data-state=failed], .profile-row[data-state=idle-error] { border-left-color: #e5534b; }
+.profile-main { flex: 1; min-width: 200px; }
+.profile-name { font-weight: 600; }
+.profile-paths { font-size: 12px; color: #666; word-break: break-all; }
+.profile-badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.badge { font-size: 11px; padding: 1px 8px; border-radius: 10px; background: #eef1ff; color: #3b5bdb; }
+.profile-state { font-size: 12px; color: #555; }
+.profile-row button { padding: 5px 10px; border: none; border-radius: 6px; background: #6c8cff; color: #fff; cursor: pointer; }
+.profile-row button.secondary, button.secondary { background: #e4e7f0; color: #333; }
+.profile-row button.danger { background: #e5534b; }

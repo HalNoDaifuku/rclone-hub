@@ -3,6 +3,7 @@
 @font-face { font-family: "simple-icons"; src: url("simple-icons.woff2") format("woff2"); font-display: block; }
 [class^="icon-"]::before, [class*=" icon-"]::before { font-family: "lucide"; font-style: normal; font-weight: normal; line-height: 1; -webkit-font-smoothing: antialiased; }
 [class^="si-"]::before, [class*=" si-"]::before { font-family: "simple-icons"; font-style: normal; font-weight: normal; line-height: 1; -webkit-font-smoothing: antialiased; }
+.icon-arrow-down::before { content: "\e042"; }
 .icon-arrow-left::before { content: "\e048"; }
 .icon-arrow-up::before { content: "\e04a"; }
 .icon-clipboard-copy::before { content: "\e225"; }
@@ -28,9 +29,12 @@
 .icon-lock-keyhole::before { content: "\e531"; }
 .icon-network::before { content: "\e125"; }
 .icon-pencil::before { content: "\e1f9"; }
+.icon-play::before { content: "\e13c"; }
 .icon-refresh-cw::before { content: "\e145"; }
+.icon-save::before { content: "\e14d"; }
 .icon-server::before { content: "\e153"; }
 .icon-settings::before { content: "\e154"; }
+.icon-square::before { content: "\e167"; }
 .icon-terminal::before { content: "\e181"; }
 .icon-trash-2::before { content: "\e18e"; }
 .icon-upload::before { content: "\e19e"; }

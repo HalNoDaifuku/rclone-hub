@@ -902,6 +902,8 @@ listen("sync-progress", ({ payload }) => {
 listen("sync-state", ({ payload }) => {
   const job = jobFor(payload.id, payload.job);
   setJobState(job, payload.state);
+  lastJobState.set(payload.id, payload.state);
+  onProfileJobState(payload.id, payload.state);
   // アップロード/ダウンロードが終わったら、一覧を最新にする
   if (payload.job === "transfer" && payload.state === "done" && !$("browser-panel").hidden) listCurrent();
   if (!ACTIVE_STATES.includes(payload.state)) {
@@ -928,6 +930,168 @@ $("btn-sync").addEventListener("click", async () => {
     msg.textContent = `エラー: ${e}`;
   }
 });
+
+// --- 保存した同期(プロファイル。デスクトップのみ) ---
+let profiles = [];
+let editingProfileId = "";
+const profileJob = new Map(); // プロファイルID -> { jobId, state }
+const jobProfile = new Map(); // ジョブID -> プロファイルID
+const lastJobState = new Map(); // ジョブID -> 最後に届いた状態(開始の返事より先にイベントが届く場合の補正用)
+
+const isProfileActive = (pid) => ACTIVE_STATES.includes(profileJob.get(pid)?.state);
+
+function onProfileJobState(jobId, state) {
+  const pid = jobProfile.get(jobId);
+  if (!pid) return;
+  profileJob.set(pid, { jobId, state });
+  if (!ACTIVE_STATES.includes(state)) jobProfile.delete(jobId);
+  renderProfiles();
+}
+
+async function loadProfiles() {
+  try {
+    profiles = await invoke("list_profiles");
+  } catch (e) {
+    profiles = [];
+    $("sync-msg").textContent = `${e}`;
+  }
+  renderProfiles();
+}
+
+async function startProfile(p) {
+  if (isProfileActive(p.id)) return;
+  try {
+    const id = await invoke("start_sync", { source: p.source, dest: p.dest, watch: p.watch });
+    const state = lastJobState.get(id) ?? "running";
+    if (ACTIVE_STATES.includes(state)) jobProfile.set(id, p.id);
+    profileJob.set(p.id, { jobId: id, state });
+    const job = jobFor(id);
+    job.card.querySelector(".job-title").textContent = `#${id} ${p.name}(${p.source} → ${p.dest})`;
+    renderProfiles();
+  } catch (e) {
+    $("sync-msg").textContent = `「${p.name}」を開始できません: ${e}`;
+  }
+}
+
+async function stopProfile(p) {
+  const j = profileJob.get(p.id);
+  if (!j) return;
+  try {
+    await invoke("stop_sync", { id: j.jobId });
+  } catch (e) {
+    $("sync-msg").textContent = `${e}`;
+  }
+}
+
+function fillForm(p) {
+  editingProfileId = p?.id ?? "";
+  $("profile-name").value = p?.name ?? "";
+  $("sync-source").value = p?.source ?? "";
+  $("sync-dest").value = p?.dest ?? "";
+  $("sync-watch").checked = p?.watch ?? false;
+  $("sync-autostart").checked = p?.autostart ?? false;
+  $("form-title").textContent = p ? `「${p.name}」を編集` : "新しい同期";
+}
+
+async function deleteProfile(p) {
+  const ok = await askDialog({ title: `「${p.name}」を削除しますか?`, message: "保存した設定だけを消します。同期済みのファイルは消えません。", okLabel: "削除" });
+  if (!ok) return;
+  await stopProfile(p);
+  try {
+    await invoke("delete_profile", { id: p.id });
+    if (editingProfileId === p.id) fillForm(null);
+    await loadProfiles();
+  } catch (e) {
+    $("sync-msg").textContent = `${e}`;
+  }
+}
+
+function renderProfiles() {
+  const box = $("profile-list");
+  box.replaceChildren();
+  if (profiles.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "note";
+    empty.textContent = "まだありません。下のフォームに入力して「保存」すると、ここに並びます。";
+    box.appendChild(empty);
+    return;
+  }
+  for (const p of profiles) {
+    const st = profileJob.get(p.id)?.state;
+    const active = ACTIVE_STATES.includes(st);
+    const row = document.createElement("div");
+    row.className = "profile-row";
+    row.dataset.profileId = p.id;
+    if (st) row.dataset.state = st;
+
+    const main = document.createElement("div");
+    main.className = "profile-main";
+    const name = document.createElement("div");
+    name.className = "profile-name";
+    name.textContent = p.name;
+    const paths = document.createElement("div");
+    paths.className = "profile-paths";
+    paths.textContent = `${p.source} → ${p.dest}`;
+    const badges = document.createElement("div");
+    badges.className = "profile-badges";
+    for (const [on, label] of [[p.watch, "変更検知"], [p.autostart, "起動時に自動開始"]]) {
+      if (!on) continue;
+      const b = document.createElement("span");
+      b.className = "badge";
+      b.textContent = label;
+      badges.appendChild(b);
+    }
+    main.append(name, paths, badges);
+
+    const state = document.createElement("span");
+    state.className = "profile-state";
+    state.textContent = st ? (STATE_LABEL[st] ?? st) : "";
+
+    const run = document.createElement("button");
+    if (active) {
+      run.append(iconEl("icon-square"), " 停止");
+      run.addEventListener("click", () => stopProfile(p));
+    } else {
+      run.append(iconEl("icon-play"), " 開始");
+      run.addEventListener("click", () => startProfile(p));
+    }
+    const edit = document.createElement("button");
+    edit.className = "secondary";
+    edit.append(iconEl("icon-pencil"), " 編集");
+    edit.addEventListener("click", () => fillForm(p));
+    const del = document.createElement("button");
+    del.className = "danger";
+    del.append(iconEl("icon-trash-2"));
+    del.title = "削除";
+    del.addEventListener("click", () => deleteProfile(p));
+
+    row.append(main, state, run, edit, del);
+    box.appendChild(row);
+  }
+}
+
+$("btn-save-profile").addEventListener("click", async () => {
+  const msg = $("sync-msg");
+  msg.textContent = "";
+  try {
+    const saved = await invoke("save_profile", {
+      profile: {
+        id: editingProfileId,
+        name: $("profile-name").value,
+        source: $("sync-source").value,
+        dest: $("sync-dest").value,
+        watch: $("sync-watch").checked,
+        autostart: $("sync-autostart").checked,
+      },
+    });
+    await loadProfiles();
+    fillForm(null);
+    msg.textContent = `「${saved.name}」を保存しました。`;
+  } catch (e) {
+    msg.textContent = `保存できません: ${e}`;
+  }
+});
+$("btn-clear-profile").addEventListener("click", () => fillForm(null));
 
 // --- マウント(デスクトップのみ) ---
 $("btn-mount").addEventListener("click", async () => {
@@ -1000,4 +1164,9 @@ $("btn-import").addEventListener("click", async () => {
     }
   }
   await loadRemotes();
+  if (!mobile) {
+    // 保存した同期を読み込み、「起動時に自動開始」のものを開始する
+    await loadProfiles();
+    for (const p of profiles) if (p.autostart) await startProfile(p);
+  }
 })();
