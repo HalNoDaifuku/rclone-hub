@@ -279,3 +279,9 @@ body.drop-active #view-browse::after {
   content: "ここにドロップしてアップロード"; position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
   padding: 14px 22px; border-radius: 10px; background: rgba(30,41,59,.9); color: #fff; font-size: 16px; pointer-events: none;
 }
+
+tr.previewable { cursor: pointer; }
+#preview-dlg { max-width: min(900px, 94vw); width: 94vw; }
+#preview-body { max-height: 68vh; overflow: auto; text-align: center; }
+#preview-body img { max-width: 100%; max-height: 66vh; object-fit: contain; }
+#preview-body pre { text-align: left; margin: 0; font-size: 12px; white-space: pre-wrap; word-break: break-all; }

@@ -354,6 +354,13 @@ function renderList() {
     tr.classList.toggle("selected", selected.has(full));
     tr._entry = { remote, full, f };
     tr.title = `${remote}:${full}`; // ホバーでフルパスが見える
+    if (!f.IsDir && previewKind(f.Name)) {
+      tr.classList.add("previewable");
+      tr.addEventListener("click", (ev) => {
+        if (ev.target.closest("input")) return;
+        previewFile(remote, full, f);
+      });
+    }
     if (f.IsDir) {
       tr.classList.add("is-dir");
       tr.addEventListener("click", () => {
@@ -626,6 +633,7 @@ function showMenu(x, y, entry) {
   if (!f.IsDir || !isMobile()) {
     items.push(["icon-download", "ダウンロード", () => downloadEntry(remote, full, f.Name, f.IsDir)]);
   }
+  if (!f.IsDir && previewKind(f.Name)) items.push(["icon-eye", "プレビュー", () => previewFile(remote, full, f)]);
   items.push(["icon-copy", "コピー", () => setClip(remote, targetsFor(entry), false)]);
   items.push(["icon-scissors", "切り取り", () => setClip(remote, targetsFor(entry), true)]);
   if (clip && f.IsDir) items.push(["icon-clipboard-paste", "このフォルダに貼り付け", () => pasteInto(full)]);
@@ -1577,3 +1585,67 @@ $("btn-history-clear").addEventListener("click", async () => {
   }
   loadHistory();
 });
+
+
+// --- プレビュー(画像・テキスト) ---
+const IMAGE_EXT = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", svg: "image/svg+xml", avif: "image/avif" };
+const TEXT_EXT = new Set(["txt", "md", "log", "json", "yaml", "yml", "toml", "ini", "conf", "cfg", "csv", "tsv", "xml", "html", "css", "js", "ts", "py", "rs", "go", "java", "c", "h", "cpp", "sh", "bat", "ps1", "srt", "ass", "jsx"]);
+const PREVIEW_MAX_BYTES = 20 * 1024 * 1024;
+const TEXT_MAX_CHARS = 200000;
+
+function previewKind(name) {
+  const ext = (name.split(".").pop() ?? "").toLowerCase();
+  if (name.indexOf(".") < 0) return "";
+  if (IMAGE_EXT[ext]) return "image";
+  if (TEXT_EXT.has(ext)) return "text";
+  return "";
+}
+
+let previewUrl = "";
+function closePreview() {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = "";
+  $("preview-body").replaceChildren();
+  $("preview-dlg").close();
+}
+$("preview-close").addEventListener("click", closePreview);
+$("preview-dlg").addEventListener("cancel", () => {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = "";
+});
+
+async function previewFile(remote, full, f) {
+  const kind = previewKind(f.Name);
+  if (!kind) return;
+  if (f.Size > PREVIEW_MAX_BYTES) return browseMsg(`大きすぎるのでプレビューできません(${formatSize(f.Size)})。ダウンロードしてください`);
+  browseMsg(`「${f.Name}」を読み込み中...`);
+  try {
+    const b64 = await invoke("read_file", { remote, path: full });
+    browseMsg("");
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const body = $("preview-body");
+    body.replaceChildren();
+    if (kind === "image") {
+      const ext = (f.Name.split(".").pop() ?? "").toLowerCase();
+      previewUrl = URL.createObjectURL(new Blob([bytes], { type: IMAGE_EXT[ext] }));
+      const img = document.createElement("img");
+      img.src = previewUrl;
+      img.alt = f.Name;
+      body.appendChild(img);
+    } else {
+      let text = new TextDecoder("utf-8").decode(bytes);
+      const cut = text.length > TEXT_MAX_CHARS;
+      if (cut) text = text.slice(0, TEXT_MAX_CHARS);
+      const pre = document.createElement("pre");
+      pre.textContent = text + (cut ? "\n…(長いので途中までです)" : "");
+      body.appendChild(pre);
+    }
+    $("preview-title").textContent = f.Name;
+    $("preview-download").onclick = () => downloadEntry(remote, full, f.Name, false);
+    $("preview-dlg").showModal();
+  } catch (e) {
+    browseMsg(`プレビューできません: ${e}`);
+  }
+}

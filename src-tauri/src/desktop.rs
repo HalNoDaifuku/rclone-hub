@@ -86,6 +86,24 @@ pub fn list_remotes_info() -> Result<Vec<RemoteInfo>, String> {
     Ok(remotes_from_dump(&dump))
 }
 
+/// ファイルの中身を base64 で返す(プレビュー用)。メモリを使うので大きなファイルは断る。
+#[tauri::command(async)]
+pub fn read_file(remote: String, path: String) -> Result<String, String> {
+    use base64::Engine;
+    const LIMIT: usize = 50 * 1024 * 1024;
+    let output = rclone_cmd()
+        .args(["cat", "--count", &(LIMIT + 1).to_string(), &target(&remote, &path)])
+        .output()
+        .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    if output.stdout.len() > LIMIT {
+        return Err("ファイルが大きすぎます(50MBまで)".to_string());
+    }
+    Ok(base64::engine::general_purpose::STANDARD.encode(&output.stdout))
+}
+
 /// 公開(共有)リンクを作る。対応していないリモートはエラーになる。
 #[tauri::command(async)]
 pub fn public_link(remote: String, path: String) -> Result<String, String> {
@@ -1174,5 +1192,16 @@ mod tests {
         let err = launch_mount(&state, "no-such-remote-xyz", &dir.to_string_lossy(), &MountOptions::default()).unwrap_err();
         assert!(err.contains("マウントできませんでした"), "{err}");
         assert!(state.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn read_file_returns_contents() {
+        use base64::Engine;
+        let root = tmp("readfile");
+        fs::write(root.join("a.txt"), "こんにちは").unwrap();
+        let b64 = read_file(":local".into(), root.join("a.txt").to_string_lossy().to_string()).unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+        assert_eq!(String::from_utf8(bytes).unwrap(), "こんにちは");
+        assert!(read_file(":local".into(), root.join("missing").to_string_lossy().to_string()).is_err());
     }
 }

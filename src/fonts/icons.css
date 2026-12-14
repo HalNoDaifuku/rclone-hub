@@ -12,6 +12,7 @@
 .icon-copy::before { content: "\e09e"; }
 .icon-database::before { content: "\e0ad"; }
 .icon-download::before { content: "\e0b2"; }
+.icon-eye::before { content: "\e0ba"; }
 .icon-file::before { content: "\e0c0"; }
 .icon-file-archive::before { content: "\e30d"; }
 .icon-file-audio::before { content: "\e31a"; }

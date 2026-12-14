@@ -126,6 +126,7 @@ pub fn run() {
             desktop::list_path,
             desktop::remote_about,
             desktop::public_link,
+            desktop::read_file,
             desktop::folder_size,
             desktop::start_paste,
             desktop::start_sync,
