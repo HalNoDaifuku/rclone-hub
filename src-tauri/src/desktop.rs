@@ -690,32 +690,121 @@ pub fn stop_sync(state: State<Arc<JobState>>, id: u32) -> Result<(), String> {
     stop_job(state.inner(), id)
 }
 
+/// マウントの設定
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct MountOptions {
+    /// 読み取り専用でマウントする
+    #[serde(default)]
+    pub read_only: bool,
+    /// VFSキャッシュ方式: off / minimal / writes / full。空は writes
+    #[serde(default)]
+    pub cache_mode: String,
+}
+
+/// `rclone mount` の引数を組み立てる(不正な値は弾く)
+pub fn mount_args(remote: &str, mount_point: &str, opts: &MountOptions) -> Result<Vec<String>, String> {
+    if mount_point.trim().is_empty() {
+        return Err("マウント先を入力してください".to_string());
+    }
+    let cache = match opts.cache_mode.trim() {
+        "" => "writes",
+        c @ ("off" | "minimal" | "writes" | "full") => c,
+        other => return Err(format!("不明なキャッシュ方式です: {other}")),
+    };
+    let mut a = vec![
+        "mount".to_string(),
+        format!("{remote}:"),
+        mount_point.trim().to_string(),
+        "--vfs-cache-mode".to_string(),
+        cache.to_string(),
+    ];
+    if opts.read_only {
+        a.push("--read-only".to_string());
+    }
+    Ok(a)
+}
+
+/// マウントを開始する本体。すぐ終了した(FUSE/WinFspが無い等)場合はエラーの内容を返す。
+pub fn launch_mount(state: &MountState, remote: &str, mount_point: &str, opts: &MountOptions) -> Result<(), String> {
+    let args = mount_args(remote, mount_point, opts)?;
+    let key = mount_point.trim().to_string();
+    {
+        let mut map = state.0.lock().map_err(|_| "内部状態のロックに失敗しました".to_string())?;
+        if let Some(c) = map.get_mut(&key) {
+            if matches!(c.try_wait(), Ok(None)) {
+                return Err("そのマウント先は既にマウント中です".to_string());
+            }
+            map.remove(&key);
+        }
+    }
+    let mut child = rclone_cmd()
+        .args(&args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("マウントの開始に失敗しました: {e}"))?;
+    // 起動に失敗するとすぐ終了するので、少し待って確かめる
+    for _ in 0..15 {
+        std::thread::sleep(Duration::from_millis(100));
+        if let Ok(Some(status)) = child.try_wait() {
+            let mut err = String::new();
+            if let Some(mut e) = child.stderr.take() {
+                use std::io::Read;
+                let _ = e.read_to_string(&mut err);
+            }
+            let tail: Vec<&str> = err.lines().rev().take(4).collect();
+            let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+            return Err(format!("マウントできませんでした({status})\n{tail}"));
+        }
+    }
+    // 動き続けている。出力を読み捨てて、パイプが詰まって止まらないようにする
+    if let Some(mut e) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut e, &mut std::io::sink());
+        });
+    }
+    let mut map = state.0.lock().map_err(|_| "内部状態のロックに失敗しました".to_string())?;
+    map.insert(key, child);
+    Ok(())
+}
+
 /// `rclone mount` をバックグラウンドで起動する
-#[tauri::command]
+#[tauri::command(async)]
 pub fn start_mount(
     state: State<MountState>,
     remote: String,
     mount_point: String,
+    options: Option<MountOptions>,
 ) -> Result<(), String> {
-    let target = format!("{remote}:");
-    let child = rclone_cmd()
-        .args(["mount", &target, &mount_point, "--vfs-cache-mode", "writes"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("マウントの開始に失敗しました: {e}"))?;
+    launch_mount(state.inner(), &remote, &mount_point, &options.unwrap_or_default())
+}
 
+/// 動いているマウントの一覧(終了済みのものは取り除く)
+#[tauri::command]
+pub fn list_mounts(state: State<MountState>) -> Result<Vec<String>, String> {
     let mut map = state.0.lock().map_err(|_| "内部状態のロックに失敗しました".to_string())?;
-    map.insert(mount_point, child);
-    Ok(())
+    map.retain(|_, c| matches!(c.try_wait(), Ok(None)));
+    let mut v: Vec<String> = map.keys().cloned().collect();
+    v.sort();
+    Ok(v)
+}
+
+/// アプリ終了時に、すべてのマウントを止める
+pub fn stop_all_mounts(state: &MountState) {
+    if let Ok(mut map) = state.0.lock() {
+        for (_, mut c) in map.drain() {
+            let _ = c.kill();
+        }
+    }
 }
 
 /// マウント中のプロセスを終了してアンマウントする
 #[tauri::command]
 pub fn stop_mount(state: State<MountState>, mount_point: String) -> Result<(), String> {
     let mut map = state.0.lock().map_err(|_| "内部状態のロックに失敗しました".to_string())?;
-    if let Some(mut child) = map.remove(&mount_point) {
-        child.kill().map_err(|e| format!("プロセス終了に失敗しました: {e}"))?;
+    if let Some(mut child) = map.remove(mount_point.trim()) {
+        let _ = child.kill();
+        let _ = child.wait();
         Ok(())
     } else {
         Err("指定されたマウントポイントは見つかりませんでした".to_string())
@@ -1062,5 +1151,28 @@ mod tests {
         assert!(states(&log, id).iter().any(|x| x == "idle"));
         stop_job(&jobs, id).unwrap();
         wait("停止", 15, || states(&log, id).last().map(|x| x == "stopped").unwrap_or(false));
+    }
+
+    #[test]
+    fn mount_args_validation_and_options() {
+        let o = MountOptions::default();
+        assert_eq!(
+            mount_args("r", "/mnt/x", &o).unwrap(),
+            vec!["mount", "r:", "/mnt/x", "--vfs-cache-mode", "writes"]
+        );
+        let o = MountOptions { read_only: true, cache_mode: "full".into() };
+        let a = mount_args("r", "X:", &o).unwrap();
+        assert!(a.contains(&"--read-only".to_string()) && a.contains(&"full".to_string()));
+        assert!(mount_args("r", " ", &MountOptions::default()).is_err());
+        assert!(mount_args("r", "/m", &MountOptions { cache_mode: "turbo".into(), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn failed_mount_reports_error_instead_of_pretending() {
+        let state = MountState::default();
+        let dir = tmp("mountfail");
+        let err = launch_mount(&state, "no-such-remote-xyz", &dir.to_string_lossy(), &MountOptions::default()).unwrap_err();
+        assert!(err.contains("マウントできませんでした"), "{err}");
+        assert!(state.0.lock().unwrap().is_empty());
     }
 }

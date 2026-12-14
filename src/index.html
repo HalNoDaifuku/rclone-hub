@@ -163,13 +163,29 @@
 
       <section id="view-mount" class="view desktop-only">
         <h1>マウント</h1>
+        <p class="note">リモートをドライブやフォルダとして使えるようにします。Windows は WinFsp、macOS は macFUSE、Linux は FUSE が必要です。</p>
         <div class="row">
           <select id="mount-remote-select"></select>
-          <input id="mount-point" type="text" placeholder="マウント先パス" />
-          <button id="btn-mount">マウント</button>
-          <button id="btn-unmount">アンマウント</button>
+          <input id="mount-point" type="text" placeholder="マウント先(例: X: / /mnt/cloud / 空のフォルダ)" />
+          <button class="pick-btn" data-target="mount-point" title="フォルダを選ぶ"><i class="icon-folder-open"></i> 選択</button>
         </div>
-        <p id="mount-status"></p>
+        <div class="row sync-opts">
+          <label>キャッシュ
+            <select id="mount-cache">
+              <option value="writes">書き込みのみ(おすすめ)</option>
+              <option value="full">すべて(高速・容量を使う)</option>
+              <option value="minimal">最小限</option>
+              <option value="off">なし</option>
+            </select>
+          </label>
+          <label><input id="mount-ro" type="checkbox" /> 読み取り専用</label>
+        </div>
+        <div class="row">
+          <button id="btn-mount"><i class="icon-hard-drive"></i> マウント</button>
+        </div>
+        <p id="mount-status" class="note"></p>
+        <h2>マウント中</h2>
+        <div id="mount-list" class="profile-list"></div>
       </section>
 
       <!-- 設定画面(モバイルのみ): rclone.conf の取り込み -->

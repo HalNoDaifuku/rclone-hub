@@ -1297,27 +1297,69 @@ $("btn-save-profile").addEventListener("click", async () => {
 $("btn-clear-profile").addEventListener("click", () => fillForm(null));
 
 // --- マウント(デスクトップのみ) ---
+async function loadMounts() {
+  const box = $("mount-list");
+  let list = [];
+  try {
+    list = await invoke("list_mounts");
+  } catch (e) {
+    box.textContent = `${e}`;
+    return;
+  }
+  box.replaceChildren();
+  if (list.length === 0) {
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = "マウント中のものはありません。";
+    box.appendChild(p);
+    return;
+  }
+  for (const point of list) {
+    const row = document.createElement("div");
+    row.className = "profile-row";
+    const main = document.createElement("div");
+    main.className = "profile-main";
+    const name = document.createElement("div");
+    name.className = "profile-name";
+    name.textContent = point;
+    main.appendChild(name);
+    const stop = document.createElement("button");
+    stop.append(iconEl("icon-square"), " アンマウント");
+    stop.addEventListener("click", async () => {
+      try {
+        await invoke("stop_mount", { mountPoint: point });
+        $("mount-status").textContent = `アンマウントしました: ${point}`;
+      } catch (e) {
+        $("mount-status").textContent = `エラー: ${e}`;
+      }
+      loadMounts();
+    });
+    row.append(main, stop);
+    box.appendChild(row);
+  }
+}
+
 $("btn-mount").addEventListener("click", async () => {
   const remote = $("mount-remote-select").value;
-  const mountPoint = $("mount-point").value;
+  const mountPoint = $("mount-point").value.trim();
+  const btn = $("btn-mount");
+  $("mount-status").textContent = "マウント中...";
+  btn.disabled = true;
   try {
-    await invoke("start_mount", { remote, mountPoint });
-    $("mount-status").textContent = `マウントしました: ${remote}: -> ${mountPoint}`;
+    await invoke("start_mount", {
+      remote,
+      mountPoint,
+      options: { read_only: $("mount-ro").checked, cache_mode: $("mount-cache").value },
+    });
+    $("mount-status").textContent = `マウントしました: ${remote}: → ${mountPoint}`;
   } catch (e) {
-    $("mount-status").textContent = `エラー: ${e}`;
+    $("mount-status").textContent = `${e}`;
+  } finally {
+    btn.disabled = false;
+    loadMounts();
   }
 });
-
-$("btn-unmount").addEventListener("click", async () => {
-  const mountPoint = $("mount-point").value;
-  try {
-    await invoke("stop_mount", { mountPoint });
-    $("mount-status").textContent = `アンマウントしました: ${mountPoint}`;
-  } catch (e) {
-    $("mount-status").textContent = `エラー: ${e}`;
-  }
-});
-
+document.querySelector('[data-view="mount"]')?.addEventListener("click", () => loadMounts());
 // --- 設定の取り込み(モバイルのみ) ---
 $("conf-file").addEventListener("change", (ev) => {
   const file = ev.target.files && ev.target.files[0];

@@ -119,6 +119,7 @@ pub fn run() {
             profiles::delete_profile,
             desktop::start_mount,
             desktop::stop_mount,
+            desktop::list_mounts,
         ]);
 
     // マウントはモバイルでは使えない(Androidはroot必須、iOSは不可)ので含めない
@@ -146,7 +147,17 @@ pub fn run() {
         mobile::read_file,
     ]);
 
-    builder
-        .run(tauri::generate_context!())
+    let app = builder
+        .build(tauri::generate_context!())
         .expect("Tauriアプリの起動に失敗しました");
+    app.run(|_app, _event| {
+        // アプリを終了するとき、マウントしたままにならないよう止める
+        #[cfg(desktop)]
+        if let tauri::RunEvent::Exit = _event {
+            use tauri::Manager;
+            if let Some(m) = _app.try_state::<desktop::MountState>() {
+                desktop::stop_all_mounts(&m);
+            }
+        }
+    });
 }
