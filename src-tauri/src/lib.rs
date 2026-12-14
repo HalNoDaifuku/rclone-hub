@@ -18,20 +18,77 @@ fn platform_info() -> serde_json::Value {
     serde_json::json!({ "mobile": cfg!(mobile) })
 }
 
+#[cfg(desktop)]
+static TRAY_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(desktop)]
+fn show_main_window(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+/// タスクトレイのアイコンとメニュー。作れない環境ではウィンドウを普通に閉じられるようにする。
+#[cfg(desktop)]
+fn setup_tray(app: &tauri::App) {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let built = (|| -> tauri::Result<()> {
+        let show = MenuItem::with_id(app, "show", "rclonehub を開く", true, None::<&str>)?;
+        let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
+        let menu = Menu::with_items(app, &[&show, &quit])?;
+        let mut b = TrayIconBuilder::new()
+            .tooltip("rclonehub")
+            .menu(&menu)
+            .show_menu_on_left_click(false)
+            .on_menu_event(|app, ev| match ev.id.as_ref() {
+                "show" => show_main_window(app),
+                "quit" => app.exit(0),
+                _ => {}
+            })
+            .on_tray_icon_event(|tray, ev| {
+                if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                    show_main_window(tray.app_handle());
+                }
+            });
+        if let Some(icon) = app.default_window_icon() {
+            b = b.icon(icon.clone());
+        }
+        b.build(app)?;
+        Ok(())
+    })();
+    TRAY_OK.store(built.is_ok(), std::sync::atomic::Ordering::SeqCst);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
 
     // フォルダ選択ダイアログ(同期画面)はデスクトップのみ
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_dialog::init());
+    let builder = builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init());
 
     #[cfg(desktop)]
     let builder = builder
         .setup(|app| {
             settings::init(app.handle());
             history::init(app.handle());
+            setup_tray(app);
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // トレイが使えているときだけ、閉じるボタンで隠す(常時同期を続けるため)
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if TRAY_OK.load(std::sync::atomic::Ordering::SeqCst) && settings::current().close_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .manage(desktop::MountState::default())
         .manage(std::sync::Arc::new(desktop::JobState::default()))

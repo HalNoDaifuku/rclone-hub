@@ -26,9 +26,11 @@ pub struct HistoryEntry {
 }
 
 static PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn init(app: &AppHandle) {
+    let _ = APP.set(app.clone());
     if let Ok(dir) = app.path().app_config_dir() {
         if let Ok(mut g) = PATH.lock() {
             *g = Some(dir.join("history.json"));
@@ -56,7 +58,25 @@ pub fn push(list: &mut Vec<HistoryEntry>, e: HistoryEntry) {
     list.truncate(MAX_ENTRIES);
 }
 
+/// 失敗をデスクトップ通知で知らせる(設定で無効にできる)
+fn notify_failure(e: &HistoryEntry) {
+    use tauri_plugin_notification::NotificationExt;
+    if !crate::settings::current().notify_on_failure {
+        return;
+    }
+    if let Some(app) = APP.get() {
+        let body = match e.errors.first() {
+            Some(first) => format!("{}\n{first}", e.title),
+            None => e.title.clone(),
+        };
+        let _ = app.notification().builder().title("rclonehub: 失敗しました").body(body).show();
+    }
+}
+
 fn append(path: &Path, e: HistoryEntry) {
+    if e.result == "failed" {
+        notify_failure(&e);
+    }
     let _g = WRITE_LOCK.lock();
     let mut list = load(path);
     push(&mut list, e);

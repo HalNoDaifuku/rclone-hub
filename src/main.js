@@ -1374,6 +1374,19 @@ async function checkRclone() {
 async function loadRcloneSettings() {
   const st = await invoke("get_settings");
   $("rclone-path").value = st.rclone_path ?? "";
+  $("set-tray").checked = st.close_to_tray ?? true;
+  $("set-notify").checked = st.notify_on_failure ?? true;
+}
+
+for (const [id, key] of [["set-tray", "close_to_tray"], ["set-notify", "notify_on_failure"]]) {
+  $(id).addEventListener("change", async () => {
+    try {
+      const cur = await invoke("get_settings");
+      await invoke("save_settings", { settings: { ...cur, [key]: $(id).checked } });
+    } catch (e) {
+      $("rclone-msg").textContent = `保存できません: ${e}`;
+    }
+  });
 }
 
 $("btn-rclone-browse").addEventListener("click", async () => {

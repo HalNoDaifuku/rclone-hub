@@ -187,6 +187,18 @@
         </div>
 
         <div class="desktop-only">
+          <h2>常駐と通知</h2>
+          <label class="row watch-opt">
+            <input id="set-tray" type="checkbox" />
+            ウィンドウを閉じてもタスクトレイに残る(常時同期や定期同期を続けます。終了はトレイのメニューから)
+          </label>
+          <label class="row watch-opt">
+            <input id="set-notify" type="checkbox" />
+            同期や転送が失敗したときにデスクトップ通知を出す
+          </label>
+        </div>
+
+        <div class="desktop-only">
           <h2>rclone</h2>
           <p class="note">rclone の実行ファイルの場所です。空欄なら、PATH などから自動で探します。</p>
           <div class="row">

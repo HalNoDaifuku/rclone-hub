@@ -5,11 +5,21 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 use tauri::{AppHandle, Manager};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     /// rclone 実行ファイルの場所。空なら PATH などから探す
     pub rclone_path: String,
+    /// ウィンドウを閉じても終了せず、タスクトレイに残る(常時同期のため)
+    pub close_to_tray: bool,
+    /// 同期や転送が失敗したときにデスクトップ通知を出す
+    pub notify_on_failure: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { rclone_path: String::new(), close_to_tray: true, notify_on_failure: true }
+    }
 }
 
 /// 実行中に参照する現在の設定
@@ -141,12 +151,17 @@ mod tests {
         let d = tmpdir("rt");
         let path = d.join("settings.json");
         assert_eq!(load(&path).unwrap(), Settings::default());
-        let s = Settings { rclone_path: "/opt/x/rclone".into() };
+        let s = Settings { rclone_path: "/opt/x/rclone".into(), close_to_tray: false, notify_on_failure: false };
         save_to(&path, &s).unwrap();
         assert_eq!(load(&path).unwrap(), s);
         // 将来の項目が増えても古いファイルを読める / 知らない項目があっても読める
         std::fs::write(&path, r#"{"unknown_future_key": 1}"#).unwrap();
         assert_eq!(load(&path).unwrap(), Settings::default());
+        // 古いファイル(新しい項目なし)は既定値(トレイ・通知は有効)で読める
+        std::fs::write(&path, r#"{"rclone_path": "/x"}"#).unwrap();
+        let old = load(&path).unwrap();
+        assert_eq!(old.rclone_path, "/x");
+        assert!(old.close_to_tray && old.notify_on_failure);
         std::fs::write(&path, "{ broken").unwrap();
         assert!(load(&path).is_err());
     }
