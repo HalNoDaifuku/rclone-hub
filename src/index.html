@@ -34,6 +34,7 @@
       <div class="brand">rclonehub</div>
       <button class="nav-item active" data-view="browse"><span class="ico"><i class="icon-folder"></i></span><span>ブラウズ</span></button>
       <button class="nav-item desktop-only" data-view="sync"><span class="ico"><i class="icon-refresh-cw"></i></span><span>同期</span></button>
+      <button class="nav-item desktop-only" data-view="history"><span class="ico"><i class="icon-history"></i></span><span>履歴</span></button>
       <button class="nav-item desktop-only" data-view="mount"><span class="ico"><i class="icon-hard-drive"></i></span><span>マウント</span></button>
       <button class="nav-item" data-view="settings"><span class="ico"><i class="icon-settings"></i></span><span>設定</span></button>
     </nav>
@@ -150,6 +151,16 @@
       </section>
 
       <!-- マウント画面(デスクトップのみ) -->
+      <section id="view-history" class="view desktop-only">
+        <h1>履歴</h1>
+        <div class="row">
+          <button id="btn-history-refresh" class="secondary"><i class="icon-refresh-cw"></i> 更新</button>
+          <button id="btn-history-clear" class="secondary danger"><i class="icon-trash-2"></i> 履歴を消去</button>
+        </div>
+        <p class="note">同期・アップロード・ダウンロード・コピーの結果を、新しい順に最大300件まで残します。</p>
+        <div id="history-list" class="history-list"></div>
+      </section>
+
       <section id="view-mount" class="view desktop-only">
         <h1>マウント</h1>
         <div class="row">

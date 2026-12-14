@@ -12,6 +12,7 @@ function showView(name) {
   views.forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
 }
 navItems.forEach((btn) => btn.addEventListener("click", () => showView(btn.dataset.view)));
+document.querySelector('[data-view="history"]')?.addEventListener("click", () => loadHistory());
 
 // --- リモートの種類ごとのアイコン ---
 // si-* は Simple Icons(各サービスのロゴ)、icon-* は Lucide(汎用アイコン)。
@@ -1429,3 +1430,63 @@ $("btn-rclone-save").addEventListener("click", async () => {
     for (const p of profiles) if (p.autostart) await startProfile(p);
   }
 })();
+
+
+// --- 履歴(デスクトップのみ) ---
+const RESULT_LABEL = { ok: "成功", failed: "失敗", stopped: "停止" };
+
+async function loadHistory() {
+  const box = $("history-list");
+  let list = [];
+  try {
+    list = await invoke("list_history");
+  } catch (e) {
+    box.textContent = `読み込めません: ${e}`;
+    return;
+  }
+  box.replaceChildren();
+  if (list.length === 0) {
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = "まだ履歴はありません。";
+    box.appendChild(p);
+    return;
+  }
+  for (const e of list) {
+    const row = document.createElement("div");
+    row.className = "history-row";
+    row.dataset.result = e.result;
+    const head = document.createElement("div");
+    head.className = "history-head";
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = RESULT_LABEL[e.result] ?? e.result;
+    const when = document.createElement("span");
+    when.className = "history-when";
+    when.textContent = `${new Date(e.ts_ms).toLocaleString("ja-JP")}(${e.secs}秒)`;
+    head.append(badge, when);
+    const title = document.createElement("div");
+    title.className = "profile-paths";
+    title.textContent = e.title;
+    row.append(head, title);
+    if (e.errors?.length) {
+      const pre = document.createElement("pre");
+      pre.className = "history-errors";
+      pre.textContent = e.errors.join("\n");
+      row.appendChild(pre);
+    }
+    box.appendChild(row);
+  }
+}
+$("btn-history-refresh").addEventListener("click", loadHistory);
+$("btn-history-clear").addEventListener("click", async () => {
+  const ok = await askDialog({ title: "履歴を消去しますか?", message: "実行結果の記録だけが消えます。", okLabel: "消去" });
+  if (!ok) return;
+  try {
+    await invoke("clear_history");
+  } catch (e) {
+    $("history-list").textContent = `${e}`;
+    return;
+  }
+  loadHistory();
+});

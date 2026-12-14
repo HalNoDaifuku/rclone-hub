@@ -4,6 +4,8 @@ mod types;
 #[cfg(desktop)]
 mod desktop;
 #[cfg(desktop)]
+mod history;
+#[cfg(desktop)]
 mod profiles;
 #[cfg(desktop)]
 mod settings;
@@ -28,6 +30,7 @@ pub fn run() {
     let builder = builder
         .setup(|app| {
             settings::init(app.handle());
+            history::init(app.handle());
             Ok(())
         })
         .manage(desktop::MountState::default())
@@ -49,6 +52,8 @@ pub fn run() {
             desktop::upload_file,
             desktop::download_file,
             desktop::start_transfer,
+            history::list_history,
+            history::clear_history,
             settings::get_settings,
             settings::save_settings,
             desktop::check_rclone,

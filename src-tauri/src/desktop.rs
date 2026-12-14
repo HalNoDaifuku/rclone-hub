@@ -516,6 +516,7 @@ pub fn spawn_transfer(
         _ => return Err("direction は upload か download".to_string()),
     };
     let (id, stop, child) = register_job(jobs)?;
+    let emit = crate::history::wrap(emit, format!("{label}: {src} → {dst}"), "transfer");
     let emit = with_job_kind(emit, "transfer");
     let jobs = jobs.clone();
     let shown_dst = dst.clone();
@@ -554,6 +555,7 @@ pub fn spawn_paste(
     let dst = target(&dst_remote, &join_remote(&dst_dir, &name));
     let label = format!("{} {}", if do_move { "✂" } else { "⧉" }, crate::types::base_name(&src_path));
     let (id, stop, child) = register_job(jobs)?;
+    let emit = crate::history::wrap(emit, format!("{label}: {src} → {dst}"), "transfer");
     let emit = with_job_kind(emit, "transfer");
     let jobs = jobs.clone();
     let shown = dst.clone();
@@ -636,6 +638,7 @@ pub fn spawn_job_with(
     mut opts: SyncOptions,
 ) -> Result<u32, String> {
     opts.normalize()?;
+    let emit = crate::history::wrap(emit, format!("{source} → {dest}"), "sync");
     if watch && !Path::new(&source).is_dir() {
         return Err("変更検知は、同期元がこのパソコン上の既存フォルダのときだけ使えます".to_string());
     }

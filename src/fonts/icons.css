@@ -26,6 +26,7 @@
 .icon-folder-up::before { content: "\e33d"; }
 .icon-globe::before { content: "\e0e8"; }
 .icon-hard-drive::before { content: "\e0ed"; }
+.icon-history::before { content: "\e1f5"; }
 .icon-layers::before { content: "\e529"; }
 .icon-link::before { content: "\e102"; }
 .icon-lock-keyhole::before { content: "\e531"; }

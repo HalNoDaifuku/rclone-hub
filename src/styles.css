@@ -266,3 +266,10 @@ html.dark .usage .bar { background: #343950; }
 
 .sync-opts { gap: 16px; flex-wrap: wrap; align-items: center; font-size: 13px; }
 .sync-opts label { display: flex; align-items: center; gap: 6px; }
+
+.history-row { border: 1px solid var(--border, #e3e6ec); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+.history-head { display: flex; gap: 10px; align-items: center; font-size: 13px; }
+.history-row[data-result="failed"] { border-color: #d9534f; }
+.history-row[data-result="failed"] .badge { background: #d9534f; color: #fff; }
+.history-errors { margin: 6px 0 0; font-size: 12px; white-space: pre-wrap; word-break: break-all; color: #b3261e; }
+html.dark .history-errors { color: #ff8a80; }
