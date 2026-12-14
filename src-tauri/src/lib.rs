@@ -5,6 +5,8 @@ mod types;
 mod desktop;
 #[cfg(desktop)]
 mod profiles;
+#[cfg(desktop)]
+mod settings;
 #[cfg(mobile)]
 mod mobile;
 
@@ -24,6 +26,10 @@ pub fn run() {
 
     #[cfg(desktop)]
     let builder = builder
+        .setup(|app| {
+            settings::init(app.handle());
+            Ok(())
+        })
         .manage(desktop::MountState::default())
         .manage(std::sync::Arc::new(desktop::JobState::default()))
         .invoke_handler(tauri::generate_handler![
@@ -39,6 +45,9 @@ pub fn run() {
             desktop::upload_file,
             desktop::download_file,
             desktop::start_transfer,
+            settings::get_settings,
+            settings::save_settings,
+            desktop::check_rclone,
             profiles::list_profiles,
             profiles::save_profile,
             profiles::delete_profile,

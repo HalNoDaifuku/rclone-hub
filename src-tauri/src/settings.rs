@@ -1,0 +1,153 @@
+//! アプリの設定(デスクトップ専用)。設定フォルダの settings.json に保存する。
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, RwLock};
+use tauri::{AppHandle, Manager};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct Settings {
+    /// rclone 実行ファイルの場所。空なら PATH などから探す
+    pub rclone_path: String,
+}
+
+/// 実行中に参照する現在の設定
+static CURRENT: RwLock<Option<Settings>> = RwLock::new(None);
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+pub fn current() -> Settings {
+    CURRENT.read().ok().and_then(|g| g.clone()).unwrap_or_default()
+}
+
+/// 実行ファイルを探す候補フォルダ。
+/// macOS/Linux のGUIアプリは PATH が短い(Homebrew のフォルダが入っていない)ので、よくある場所も見る。
+fn search_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    #[cfg(not(windows))]
+    for extra in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/snap/bin"] {
+        dirs.push(PathBuf::from(extra));
+    }
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let home = PathBuf::from(home);
+        dirs.push(home.join("bin"));
+        dirs.push(home.join(".local/bin"));
+        dirs.push(home.join("scoop/shims"));
+    }
+    dirs
+}
+
+/// フォルダ一覧から実行ファイルを探す(Windows は .exe も試す)
+pub fn find_in_dirs(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    let candidates: Vec<String> = if cfg!(windows) {
+        vec![format!("{name}.exe"), name.to_string()]
+    } else {
+        vec![name.to_string()]
+    };
+    for d in dirs {
+        for c in &candidates {
+            let p = d.join(c);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// 実際に起動するときのコマンド名(設定 > 探して見つかった場所 > "rclone")
+pub fn rclone_program() -> String {
+    let s = current();
+    let configured = s.rclone_path.trim();
+    if !configured.is_empty() {
+        return configured.to_string();
+    }
+    find_in_dirs("rclone", &search_dirs())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| "rclone".to_string())
+}
+
+pub fn load(path: &Path) -> Result<Settings, String> {
+    match std::fs::read_to_string(path) {
+        Ok(t) if t.trim().is_empty() => Ok(Settings::default()),
+        Ok(t) => serde_json::from_str(&t).map_err(|e| format!("設定の読み込みに失敗しました: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+        Err(e) => Err(format!("設定を読めません: {e}")),
+    }
+}
+
+pub fn save_to(path: &Path, s: &Settings) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(s).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join("settings.json"))
+}
+
+/// 起動時に設定を読み込む(壊れていても起動はできるよう、既定値で続ける)
+pub fn init(app: &AppHandle) {
+    let loaded = store_path(app).and_then(|p| load(&p)).unwrap_or_default();
+    if let Ok(mut g) = CURRENT.write() {
+        *g = Some(loaded);
+    }
+}
+
+#[tauri::command(async)]
+pub fn get_settings() -> Settings {
+    current()
+}
+
+#[tauri::command(async)]
+pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+    let _g = WRITE_LOCK.lock().map_err(|_| "ロックに失敗しました".to_string())?;
+    save_to(&store_path(&app)?, &settings)?;
+    if let Ok(mut g) = CURRENT.write() {
+        *g = Some(settings.clone());
+    }
+    Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmpdir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rclonehub-set-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn finds_executable_in_given_dirs() {
+        let a = tmpdir("a");
+        let b = tmpdir("b");
+        let exe = if cfg!(windows) { "rclone.exe" } else { "rclone" };
+        std::fs::write(b.join(exe), "").unwrap();
+        assert_eq!(find_in_dirs("rclone", &[a.clone(), b.clone()]), Some(b.join(exe)));
+        assert_eq!(find_in_dirs("rclone", &[a]), None);
+    }
+
+    #[test]
+    fn settings_roundtrip_defaults_and_corrupt() {
+        let d = tmpdir("rt");
+        let path = d.join("settings.json");
+        assert_eq!(load(&path).unwrap(), Settings::default());
+        let s = Settings { rclone_path: "/opt/x/rclone".into() };
+        save_to(&path, &s).unwrap();
+        assert_eq!(load(&path).unwrap(), s);
+        // 将来の項目が増えても古いファイルを読める / 知らない項目があっても読める
+        std::fs::write(&path, r#"{"unknown_future_key": 1}"#).unwrap();
+        assert_eq!(load(&path).unwrap(), Settings::default());
+        std::fs::write(&path, "{ broken").unwrap();
+        assert!(load(&path).is_err());
+    }
+}

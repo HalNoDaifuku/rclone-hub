@@ -222,3 +222,7 @@ h2 { font-size: 15px; margin: 18px 0 8px; }
 .profile-row button { padding: 5px 10px; border: none; border-radius: 6px; background: #6c8cff; color: #fff; cursor: pointer; }
 .profile-row button.secondary, button.secondary { background: #e4e7f0; color: #333; }
 .profile-row button.danger { background: #e5534b; }
+
+/* 警告バナー */
+.banner { background: #fff3cd; color: #664d03; border: 1px solid #ffe69c; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.banner button { padding: 4px 10px; border: none; border-radius: 6px; background: #6c8cff; color: #fff; cursor: pointer; }

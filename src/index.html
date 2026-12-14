@@ -15,10 +15,11 @@
       <button class="nav-item active" data-view="browse"><span class="ico"><i class="icon-folder"></i></span><span>ブラウズ</span></button>
       <button class="nav-item desktop-only" data-view="sync"><span class="ico"><i class="icon-refresh-cw"></i></span><span>同期</span></button>
       <button class="nav-item desktop-only" data-view="mount"><span class="ico"><i class="icon-hard-drive"></i></span><span>マウント</span></button>
-      <button class="nav-item mobile-only" data-view="settings"><span class="ico"><i class="icon-settings"></i></span><span>設定</span></button>
+      <button class="nav-item" data-view="settings"><span class="ico"><i class="icon-settings"></i></span><span>設定</span></button>
     </nav>
 
     <main class="content">
+      <div id="rclone-banner" class="banner" hidden></div>
       <!-- ブラウズ画面: まずリモートの一覧(アイコン付き)、選ぶとその中身を表示 -->
       <section id="view-browse" class="view active">
         <h1>リモートをブラウズ</h1>
@@ -116,21 +117,37 @@
       </section>
 
       <!-- 設定画面(モバイルのみ): rclone.conf の取り込み -->
-      <section id="view-settings" class="view mobile-only">
+      <section id="view-settings" class="view">
         <h1>設定</h1>
-        <p class="note">
-          パソコンで作った <code>rclone.conf</code> を取り込みます。
-          ファイルを選ぶか、中身を貼り付けてください。
-          設定にはパスワードやトークンが含まれるので、取り扱いに注意してください。
-        </p>
-        <div class="row">
-          <input id="conf-file" type="file" />
+
+        <div class="desktop-only">
+          <h2>rclone</h2>
+          <p class="note">rclone の実行ファイルの場所です。空欄なら、PATH などから自動で探します。</p>
+          <div class="row">
+            <input id="rclone-path" type="text" placeholder="空欄で自動検出(例: C:\tools\rclone.exe)" />
+            <button id="btn-rclone-browse" class="pick-btn"><i class="icon-folder-open"></i> 参照</button>
+          </div>
+          <div class="row">
+            <button id="btn-rclone-save"><i class="icon-save"></i> 保存して確認</button>
+          </div>
+          <p id="rclone-msg" class="note"></p>
         </div>
-        <textarea id="conf-text" rows="10" placeholder="[remote]&#10;type = ...&#10;..." spellcheck="false"></textarea>
-        <div class="row">
-          <button id="btn-import">取り込む</button>
+
+        <div class="mobile-only">
+          <p class="note">
+            パソコンで作った <code>rclone.conf</code> を取り込みます。
+            ファイルを選ぶか、中身を貼り付けてください。
+            設定にはパスワードやトークンが含まれるので、取り扱いに注意してください。
+          </p>
+          <div class="row">
+            <input id="conf-file" type="file" />
+          </div>
+          <textarea id="conf-text" rows="10" placeholder="[remote]&#10;type = ...&#10;..." spellcheck="false"></textarea>
+          <div class="row">
+            <button id="btn-import">取り込む</button>
+          </div>
+          <p id="conf-msg" class="note"></p>
         </div>
-        <p id="conf-msg" class="note"></p>
       </section>
     </main>
   </div>

@@ -1144,6 +1144,50 @@ $("btn-import").addEventListener("click", async () => {
   }
 });
 
+// --- rclone の場所(デスクトップ) ---
+async function checkRclone() {
+  const banner = $("rclone-banner");
+  try {
+    const version = await invoke("check_rclone");
+    banner.hidden = true;
+    return { ok: true, version };
+  } catch (e) {
+    banner.replaceChildren();
+    const text = document.createElement("span");
+    text.textContent = "rclone が見つかりません。インストールするか、設定で rclone.exe の場所を指定してください。";
+    const open = document.createElement("button");
+    open.textContent = "設定を開く";
+    open.addEventListener("click", () => showView("settings"));
+    banner.append(text, open);
+    banner.hidden = false;
+    return { ok: false, error: String(e) };
+  }
+}
+
+async function loadRcloneSettings() {
+  const st = await invoke("get_settings");
+  $("rclone-path").value = st.rclone_path ?? "";
+}
+
+$("btn-rclone-browse").addEventListener("click", async () => {
+  const picked = await window.__TAURI__.dialog.open({ multiple: false, directory: false, title: "rclone の実行ファイルを選択" });
+  if (typeof picked === "string") $("rclone-path").value = picked;
+});
+
+$("btn-rclone-save").addEventListener("click", async () => {
+  const msg = $("rclone-msg");
+  try {
+    const cur = await invoke("get_settings");
+    await invoke("save_settings", { settings: { ...cur, rclone_path: $("rclone-path").value.trim() } });
+  } catch (e) {
+    msg.textContent = `保存できません: ${e}`;
+    return;
+  }
+  const r = await checkRclone();
+  msg.textContent = r.ok ? `保存しました。${r.version} を使います。` : `保存しましたが、rclone を起動できません: ${r.error}`;
+  if (r.ok) await loadRemotes();
+});
+
 // --- 起動時の初期化 ---
 (async function init() {
   let mobile = false;
@@ -1162,6 +1206,10 @@ $("btn-import").addEventListener("click", async () => {
       $("conf-msg").textContent = "最初に rclone.conf を取り込んでください。";
       return;
     }
+  }
+  if (!mobile) {
+    await loadRcloneSettings();
+    await checkRclone();
   }
   await loadRemotes();
   if (!mobile) {

@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, State};
 /// Windows ではコンソールウィンドウ(黒い画面)が一瞬出ないよう CREATE_NO_WINDOW を付ける。
 fn rclone_cmd() -> Command {
     #[allow(unused_mut)]
-    let mut cmd = Command::new("rclone");
+    let mut cmd = Command::new(crate::settings::rclone_program());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -54,6 +54,19 @@ pub fn list_remotes() -> Result<Vec<String>, String> {
         .filter(|l| !l.is_empty())
         .collect();
     Ok(remotes)
+}
+
+/// rclone が使えるか確認して、バージョンの1行目を返す
+#[tauri::command(async)]
+pub fn check_rclone() -> Result<String, String> {
+    let output = rclone_cmd()
+        .arg("version")
+        .output()
+        .map_err(|e| format!("rcloneを起動できません({}): {e}", crate::settings::rclone_program()))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).lines().next().unwrap_or("").to_string())
 }
 
 /// リモートの名前と種類の一覧(`rclone config dump`)。設定の中身(認証情報)は返さない。
