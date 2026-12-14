@@ -1,7 +1,7 @@
 //! デスクトップ版: rclone の実行ファイルをサブプロセスとして都度呼び出す。
 
 use crate::types::{
-    about_from_json, plan_paste, remotes_from_dump, size_from_json, About, RcloneFile, RemoteInfo, SizeInfo, SyncOptions,
+    about_from_json, plan_paste, remotes_from_dump, size_from_json, About, RcloneFile, RemoteInfo, SizeInfo, SyncOptions, search_hit,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -84,6 +84,36 @@ pub fn list_remotes_info() -> Result<Vec<RemoteInfo>, String> {
     let dump: Value = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("設定の解析に失敗しました: {e}"))?;
     Ok(remotes_from_dump(&dump))
+}
+
+/// 指定フォルダの下を再帰的に探して、名前が一致したパスを返す(最大 `limit` 件で打ち切る)
+#[tauri::command(async)]
+pub fn search_files(remote: String, path: String, query: String, limit: Option<usize>) -> Result<Vec<String>, String> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Err("検索語を入力してください".to_string());
+    }
+    let limit = limit.unwrap_or(300).clamp(1, 2000);
+    let mut child = rclone_cmd()
+        .args(["lsf", "-R", "--format", "p", &target(&remote, &path)])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
+    let mut hits = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if search_hit(&line, &q) {
+                hits.push(line);
+                if hits.len() >= limit {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Ok(hits)
 }
 
 /// ファイルの中身を base64 で返す(プレビュー用)。メモリを使うので大きなファイルは断る。
@@ -1203,5 +1233,21 @@ mod tests {
         let bytes = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
         assert_eq!(String::from_utf8(bytes).unwrap(), "こんにちは");
         assert!(read_file(":local".into(), root.join("missing").to_string_lossy().to_string()).is_err());
+    }
+
+    #[test]
+    fn search_finds_files_recursively_and_caps_results() {
+        let root = tmp("search");
+        fs::create_dir_all(root.join("a/deep")).unwrap();
+        fs::write(root.join("Report.txt"), "").unwrap();
+        fs::write(root.join("a/deep/my-report.md"), "").unwrap();
+        fs::write(root.join("a/other.txt"), "").unwrap();
+        let hits = search_files(":local".into(), root.to_string_lossy().to_string(), "REPORT".into(), None).unwrap();
+        let mut sorted = hits.clone();
+        sorted.sort();
+        assert_eq!(sorted, vec!["Report.txt", "a/deep/my-report.md"]);
+        let one = search_files(":local".into(), root.to_string_lossy().to_string(), "report".into(), Some(1)).unwrap();
+        assert_eq!(one.len(), 1);
+        assert!(search_files(":local".into(), root.to_string_lossy().to_string(), " ".into(), None).is_err());
     }
 }

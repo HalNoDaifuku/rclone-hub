@@ -128,6 +128,13 @@ fn valid_bwlimit(s: &str) -> bool {
         && matches!(unit, "" | "b" | "B" | "k" | "K" | "M" | "G" | "T" | "P")
 }
 
+/// 検索: `rclone lsf -R` の1行(パス)が、検索語(大文字小文字を区別しない)に一致するか。
+/// 一致対象は名前の部分だけ(フォルダ名の途中でも、末尾の `/` は無視)。
+pub fn search_hit(line: &str, query_lower: &str) -> bool {
+    let name = base_name(line);
+    !name.is_empty() && name.to_lowercase().contains(query_lower)
+}
+
 /// フォルダの合計サイズ
 #[derive(Debug, Serialize, PartialEq, Default)]
 pub struct SizeInfo {
@@ -219,6 +226,14 @@ mod tests {
         // 名前の前に似た名前があっても誤判定しない(x/dir2 は x/dir の中ではない)
         assert_eq!(plan_paste("a", "x/dir", "a", "x/dir2", true, false).unwrap(), "dir");
         assert!(plan_paste("a", "/", "a", "x", true, false).is_err());
+    }
+
+    #[test]
+    fn search_hit_matches_name_only() {
+        assert!(search_hit("a/b/Report.PDF", "report"));
+        assert!(search_hit("a/報告書/", "報告"));
+        assert!(!search_hit("report/other.txt", "report")); // 親フォルダ名には反応しない
+        assert!(!search_hit("", "x"));
     }
 
     #[test]

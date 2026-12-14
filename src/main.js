@@ -1649,3 +1649,57 @@ async function previewFile(remote, full, f) {
     browseMsg(`プレビューできません: ${e}`);
   }
 }
+
+
+// --- フォルダの下を丸ごと検索(デスクトップ) ---
+function openSearch() {
+  if (!listing.remote) return;
+  $("search-status").textContent = `検索場所: ${listing.remote}:${listing.path}`;
+  $("search-list").replaceChildren();
+  $("search-dlg").showModal();
+  $("search-q").focus();
+}
+$("btn-search").addEventListener("click", openSearch);
+$("search-close").addEventListener("click", () => $("search-dlg").close());
+async function runSearch() {
+  const q = $("search-q").value.trim();
+  const st = $("search-status");
+  const list = $("search-list");
+  if (!q) return;
+  const { remote, path } = listing;
+  st.textContent = "検索中...";
+  list.replaceChildren();
+  $("search-go").disabled = true;
+  try {
+    const hits = await invoke("search_files", { remote, path, query: q, limit: 300 });
+    st.textContent = hits.length === 0 ? "見つかりませんでした" : `${hits.length} 件${hits.length >= 300 ? "(多いので300件で打ち切り)" : ""}`;
+    for (const h of hits) {
+      const isDir = h.endsWith("/");
+      const rel = h.replace(/\/$/, "");
+      const li = document.createElement("li");
+      li.append(iconEl(isDir ? "icon-folder" : "icon-file"), ` ${rel}${isDir ? "/" : ""}`);
+      li.addEventListener("click", () => {
+        const full = joinPath(path, rel);
+        $("search-dlg").close();
+        // フォルダならそこを開き、ファイルなら含まれるフォルダを開いて名前で絞り込む
+        if (isDir) {
+          $("path-input").value = full;
+          $("file-filter").value = "";
+        } else {
+          $("path-input").value = parentPathKeepAbs(full);
+          $("file-filter").value = full.split("/").pop();
+        }
+        listCurrent();
+      });
+      list.appendChild(li);
+    }
+  } catch (e) {
+    st.textContent = `検索できません: ${e}`;
+  } finally {
+    $("search-go").disabled = false;
+  }
+}
+$("search-go").addEventListener("click", runSearch);
+$("search-q").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") runSearch();
+});

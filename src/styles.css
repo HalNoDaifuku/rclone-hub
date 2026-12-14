@@ -285,3 +285,8 @@ tr.previewable { cursor: pointer; }
 #preview-body { max-height: 68vh; overflow: auto; text-align: center; }
 #preview-body img { max-width: 100%; max-height: 66vh; object-fit: contain; }
 #preview-body pre { text-align: left; margin: 0; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+
+#search-dlg { width: min(640px, 94vw); }
+#search-list { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow: auto; }
+#search-list li { padding: 6px 8px; cursor: pointer; border-radius: 6px; word-break: break-all; font-size: 13px; }
+#search-list li:hover { background: rgba(59,130,246,.12); }
