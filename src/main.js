@@ -1451,6 +1451,27 @@ $("btn-rclone-save").addEventListener("click", async () => {
 });
 
 // --- 起動時の初期化 ---
+// ファイル/フォルダをウィンドウへドラッグ&ドロップして、いま開いているフォルダへアップロードする(デスクトップ)
+async function setupDragDrop() {
+  try {
+    const wv = window.__TAURI__.webview.getCurrentWebview();
+    await wv.onDragDropEvent((ev) => {
+      const p = ev.payload;
+      const browsing = $("view-browse").classList.contains("active") && !!listing.remote;
+      if (p.type === "enter" || p.type === "over") {
+        document.body.classList.toggle("drop-active", browsing);
+      } else if (p.type === "leave") {
+        document.body.classList.remove("drop-active");
+      } else if (p.type === "drop") {
+        document.body.classList.remove("drop-active");
+        if (browsing && p.paths?.length) uploadLocalPaths(p.paths);
+      }
+    });
+  } catch (e) {
+    console.error("ドラッグ&ドロップを有効にできません:", e);
+  }
+}
+
 (async function init() {
   let mobile = false;
   try {
@@ -1479,6 +1500,7 @@ $("btn-rclone-save").addEventListener("click", async () => {
     }
   }
   await loadRemotes();
+  if (!mobile) setupDragDrop();
   if (!mobile) {
     // 保存した同期を読み込み、「起動時に自動開始」のものを開始する
     await loadProfiles();

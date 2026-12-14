@@ -273,3 +273,9 @@ html.dark .usage .bar { background: #343950; }
 .history-row[data-result="failed"] .badge { background: #d9534f; color: #fff; }
 .history-errors { margin: 6px 0 0; font-size: 12px; white-space: pre-wrap; word-break: break-all; color: #b3261e; }
 html.dark .history-errors { color: #ff8a80; }
+
+body.drop-active #view-browse { outline: 3px dashed var(--accent, #3b82f6); outline-offset: -6px; background: rgba(59,130,246,.06); }
+body.drop-active #view-browse::after {
+  content: "ここにドロップしてアップロード"; position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  padding: 14px 22px; border-radius: 10px; background: rgba(30,41,59,.9); color: #fff; font-size: 16px; pointer-events: none;
+}
