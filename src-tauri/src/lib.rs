@@ -21,6 +21,22 @@ fn platform_info() -> serde_json::Value {
 #[cfg(desktop)]
 static TRAY_OK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// ログイン時にアプリを自動起動するか
+#[cfg(desktop)]
+#[tauri::command(async)]
+fn get_launch_at_login(app: tauri::AppHandle) -> bool {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+#[cfg(desktop)]
+#[tauri::command(async)]
+fn set_launch_at_login(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let m = app.autolaunch();
+    if enabled { m.enable() } else { m.disable() }.map_err(|e| e.to_string())
+}
+
 #[cfg(desktop)]
 fn show_main_window(app: &tauri::AppHandle) {
     use tauri::Manager;
@@ -71,7 +87,11 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init());
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--minimized"]),
+        ));
 
     #[cfg(desktop)]
     let builder = builder
@@ -79,6 +99,13 @@ pub fn run() {
             settings::init(app.handle());
             history::init(app.handle());
             setup_tray(app);
+            // ログイン時の自動起動(--minimized)は、トレイに隠れた状態で始める
+            if std::env::args().any(|a| a == "--minimized") && TRAY_OK.load(std::sync::atomic::Ordering::SeqCst) {
+                use tauri::Manager;
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -109,6 +136,8 @@ pub fn run() {
             desktop::upload_file,
             desktop::download_file,
             desktop::start_transfer,
+            get_launch_at_login,
+            set_launch_at_login,
             history::list_history,
             history::clear_history,
             settings::get_settings,

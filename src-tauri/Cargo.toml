@@ -25,6 +25,8 @@ tauri-plugin-dialog = "2"
 notify = "6"
 # 失敗の通知
 tauri-plugin-notification = "2"
+# パソコンにログインしたときの自動起動
+tauri-plugin-autostart = "2"
 
 # モバイルでは rclone を librclone.so として動的に読み込む
 [target.'cfg(target_os = "android")'.dependencies]

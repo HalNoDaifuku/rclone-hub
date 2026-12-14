@@ -1420,6 +1420,16 @@ async function loadRcloneSettings() {
   $("set-notify").checked = st.notify_on_failure ?? true;
 }
 
+invoke("get_launch_at_login").then((v) => ($("set-login").checked = v)).catch(() => {});
+$("set-login").addEventListener("change", async () => {
+  try {
+    await invoke("set_launch_at_login", { enabled: $("set-login").checked });
+  } catch (e) {
+    $("set-login").checked = !$("set-login").checked;
+    $("rclone-msg").textContent = `設定できません: ${e}`;
+  }
+});
+
 for (const [id, key] of [["set-tray", "close_to_tray"], ["set-notify", "notify_on_failure"]]) {
   $(id).addEventListener("change", async () => {
     try {
