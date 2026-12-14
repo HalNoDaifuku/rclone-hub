@@ -52,9 +52,104 @@ pub fn about_from_json(v: &serde_json::Value) -> About {
     About { total: n("total"), used: n("used"), free: n("free") }
 }
 
+/// フォルダの合計サイズ
+#[derive(Debug, Serialize, PartialEq, Default)]
+pub struct SizeInfo {
+    pub count: i64,
+    pub bytes: i64,
+}
+
+pub fn size_from_json(v: &serde_json::Value) -> SizeInfo {
+    SizeInfo {
+        count: v.get("count").and_then(|x| x.as_i64()).unwrap_or(0),
+        bytes: v.get("bytes").and_then(|x| x.as_i64()).unwrap_or(0),
+    }
+}
+
+fn trim_slash(p: &str) -> &str {
+    p.trim_end_matches('/')
+}
+
+/// "a/b/c" の最後の名前
+pub fn base_name(path: &str) -> &str {
+    trim_slash(path).rsplit('/').next().unwrap_or("")
+}
+
+fn parent_of(path: &str) -> &str {
+    let p = trim_slash(path);
+    match p.rfind('/') {
+        Some(0) => "/",
+        Some(i) => &p[..i],
+        None => "",
+    }
+}
+
+/// コピー/移動の貼り付け先での名前を決める。問題があるときはエラーを返す。
+/// - 同じ場所へ移動 → エラー
+/// - 同じ場所へコピー → 「名前 (コピー).拡張子」
+/// - フォルダを自分自身の中へ → エラー
+pub fn plan_paste(
+    src_remote: &str,
+    src_path: &str,
+    dst_remote: &str,
+    dst_dir: &str,
+    is_dir: bool,
+    do_move: bool,
+) -> Result<String, String> {
+    let name = base_name(src_path);
+    if name.is_empty() {
+        return Err("コピー元の名前が不正です".to_string());
+    }
+    let same_remote = src_remote == dst_remote;
+    if same_remote && is_dir {
+        let src = trim_slash(src_path);
+        let dst = trim_slash(dst_dir);
+        if dst == src || dst.starts_with(&format!("{src}/")) {
+            return Err("フォルダを自分自身の中には貼り付けられません".to_string());
+        }
+    }
+    if same_remote && trim_slash(parent_of(src_path)) == trim_slash(dst_dir) {
+        if do_move {
+            return Err("移動先が元と同じ場所です".to_string());
+        }
+        let (stem, ext) = match name.rfind('.') {
+            Some(i) if i > 0 && !is_dir => (&name[..i], &name[i..]),
+            _ => (name, ""),
+        };
+        return Ok(format!("{stem} (コピー){ext}"));
+    }
+    Ok(name.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_paste_rules() {
+        // 別の場所へのコピー/移動は元の名前のまま
+        assert_eq!(plan_paste("a", "x/f.txt", "b", "y", false, false).unwrap(), "f.txt");
+        assert_eq!(plan_paste("a", "x/f.txt", "a", "y", false, true).unwrap(), "f.txt");
+        // 同じ場所にコピー → (コピー) を付ける。移動はエラー
+        assert_eq!(plan_paste("a", "x/f.txt", "a", "x", false, false).unwrap(), "f (コピー).txt");
+        assert_eq!(plan_paste("a", "x/dir", "a", "x/", true, false).unwrap(), "dir (コピー)");
+        assert_eq!(plan_paste("a", "f.txt", "a", "", false, false).unwrap(), "f (コピー).txt");
+        assert!(plan_paste("a", "x/f.txt", "a", "x", false, true).is_err());
+        // フォルダを自分自身の中へ
+        assert!(plan_paste("a", "x/dir", "a", "x/dir", true, false).is_err());
+        assert!(plan_paste("a", "x/dir", "a", "x/dir/sub", true, true).is_err());
+        // 別のリモートなら同じパスでも問題ない
+        assert_eq!(plan_paste("a", "x/dir", "b", "x/dir", true, false).unwrap(), "dir");
+        // 名前の前に似た名前があっても誤判定しない(x/dir2 は x/dir の中ではない)
+        assert_eq!(plan_paste("a", "x/dir", "a", "x/dir2", true, false).unwrap(), "dir");
+        assert!(plan_paste("a", "/", "a", "x", true, false).is_err());
+    }
+
+    #[test]
+    fn size_from_json_defaults_to_zero() {
+        assert_eq!(size_from_json(&serde_json::json!({"count": 3, "bytes": 99})), SizeInfo { count: 3, bytes: 99 });
+        assert_eq!(size_from_json(&serde_json::json!({})), SizeInfo::default());
+    }
 
     #[test]
     fn about_keeps_known_fields_only() {

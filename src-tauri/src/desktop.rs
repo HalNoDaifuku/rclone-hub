@@ -1,6 +1,8 @@
 //! デスクトップ版: rclone の実行ファイルをサブプロセスとして都度呼び出す。
 
-use crate::types::{about_from_json, remotes_from_dump, About, RcloneFile, RemoteInfo};
+use crate::types::{
+    about_from_json, plan_paste, remotes_from_dump, size_from_json, About, RcloneFile, RemoteInfo, SizeInfo,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -82,6 +84,33 @@ pub fn list_remotes_info() -> Result<Vec<RemoteInfo>, String> {
     let dump: Value = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("設定の解析に失敗しました: {e}"))?;
     Ok(remotes_from_dump(&dump))
+}
+
+/// 公開(共有)リンクを作る。対応していないリモートはエラーになる。
+#[tauri::command(async)]
+pub fn public_link(remote: String, path: String) -> Result<String, String> {
+    let output = rclone_cmd()
+        .args(["link", &target(&remote, &path)])
+        .output()
+        .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// フォルダの合計サイズ(ファイル数・バイト数)
+#[tauri::command(async)]
+pub fn folder_size(remote: String, path: String) -> Result<SizeInfo, String> {
+    let output = rclone_cmd()
+        .args(["size", "--json", &target(&remote, &path)])
+        .output()
+        .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    let v: Value = serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+    Ok(size_from_json(&v))
 }
 
 /// リモートの容量(使用量・空き)。対応していないリモートはエラーになる。
@@ -493,6 +522,65 @@ pub fn spawn_transfer(
     Ok((id, format!("{label} → {shown_dst}")))
 }
 
+/// リモート間(または同じリモート内)のコピー/移動を転送ジョブとして開始する(GUIに依存しない本体)
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_paste(
+    jobs: &Arc<JobState>,
+    emit: Emit,
+    src_remote: String,
+    src_path: String,
+    is_dir: bool,
+    dst_remote: String,
+    dst_dir: String,
+    do_move: bool,
+) -> Result<(u32, String), String> {
+    let name = plan_paste(&src_remote, &src_path, &dst_remote, &dst_dir, is_dir, do_move)?;
+    let verb = match (is_dir, do_move) {
+        (false, false) => "copyto",
+        (false, true) => "moveto",
+        (true, false) => "copy",
+        (true, true) => "move",
+    };
+    let src = target(&src_remote, &src_path);
+    let dst = target(&dst_remote, &join_remote(&dst_dir, &name));
+    let label = format!("{} {}", if do_move { "✂" } else { "⧉" }, crate::types::base_name(&src_path));
+    let (id, stop, child) = register_job(jobs)?;
+    let emit = with_job_kind(emit, "transfer");
+    let jobs = jobs.clone();
+    let shown = dst.clone();
+    std::thread::spawn(move || {
+        emit_state(&emit, id, "running");
+        let mut args = vec![verb, src.as_str(), dst.as_str()];
+        if is_dir && do_move {
+            args.push("--delete-empty-src-dirs");
+        }
+        let ok = run_rclone_once(&emit, id, &args, &child, &stop);
+        let state = if stop.load(Ordering::SeqCst) { "stopped" } else if ok { "done" } else { "failed" };
+        emit_state(&emit, id, state);
+        if let Ok(mut m) = jobs.jobs.lock() {
+            m.remove(&id);
+        }
+    });
+    Ok((id, format!("{label} → {shown}")))
+}
+
+#[tauri::command]
+pub fn start_paste(
+    app: AppHandle,
+    state: State<Arc<JobState>>,
+    src_remote: String,
+    src_path: String,
+    is_dir: bool,
+    dst_remote: String,
+    dst_dir: String,
+    do_move: bool,
+) -> Result<(u32, String), String> {
+    let emit: Emit = Arc::new(move |name, payload| {
+        let _ = app.emit(name, payload);
+    });
+    spawn_paste(state.inner(), emit, src_remote, src_path, is_dir, dst_remote, dst_dir, do_move)
+}
+
 /// 転送ジョブを開始してIDと表示名を返す
 #[tauri::command]
 pub fn start_transfer(
@@ -845,5 +933,48 @@ mod tests {
         let _ = stop_job(&jobs, id); // 終わっていれば「既に終了」のエラーになるだけ
         let last = wait_transfer(&log, id);
         assert!(last == "stopped" || last == "done", "state={last}");
+    }
+
+    #[test]
+    fn paste_copies_and_moves_between_locations() {
+        let root = tmp("paste");
+        let r = ":local";
+        let rd = |x: &str| format!("{}/{x}", root.to_string_lossy());
+        fs::create_dir_all(root.join("a/sub")).unwrap();
+        fs::create_dir_all(root.join("b")).unwrap();
+        fs::write(root.join("a/f.txt"), "F").unwrap();
+        fs::write(root.join("a/sub/g.txt"), "G").unwrap();
+        let jobs = Arc::new(JobState::default());
+        let (emit, log) = recorder();
+
+        // ファイルのコピー(元は残る)
+        let (id, _) = spawn_paste(&jobs, emit.clone(), r.into(), rd("a/f.txt"), false, r.into(), rd("b"), false).unwrap();
+        assert_eq!(wait_transfer(&log, id), "done");
+        assert_eq!(fs::read_to_string(root.join("b/f.txt")).unwrap(), "F");
+        assert!(root.join("a/f.txt").exists());
+
+        // フォルダの移動(元は消える)
+        let (id, _) = spawn_paste(&jobs, emit.clone(), r.into(), rd("a/sub"), true, r.into(), rd("b"), true).unwrap();
+        assert_eq!(wait_transfer(&log, id), "done");
+        assert_eq!(fs::read_to_string(root.join("b/sub/g.txt")).unwrap(), "G");
+        assert!(!root.join("a/sub").exists());
+
+        // 同じ場所へのコピーは別名になる / 移動は断る / 自分自身の中は断る
+        let (id, _) = spawn_paste(&jobs, emit.clone(), r.into(), rd("b/f.txt"), false, r.into(), rd("b"), false).unwrap();
+        assert_eq!(wait_transfer(&log, id), "done");
+        assert!(root.join("b/f (コピー).txt").exists());
+        assert!(spawn_paste(&jobs, emit.clone(), r.into(), rd("b/f.txt"), false, r.into(), rd("b"), true).is_err());
+        assert!(spawn_paste(&jobs, emit, r.into(), rd("b/sub"), true, r.into(), rd("b/sub/inner"), false).is_err());
+    }
+
+    #[test]
+    fn folder_size_and_link_errors() {
+        let root = tmp("size");
+        fs::write(root.join("a.bin"), vec![0u8; 1000]).unwrap();
+        fs::write(root.join("b.bin"), vec![0u8; 24]).unwrap();
+        let s = folder_size(":local".into(), root.to_string_lossy().to_string()).unwrap();
+        assert_eq!((s.count, s.bytes), (2, 1024));
+        // ローカルは共有リンクに対応していないので、エラーとして返る(落ちない)
+        assert!(public_link(":local".into(), root.join("a.bin").to_string_lossy().to_string()).is_err());
     }
 }

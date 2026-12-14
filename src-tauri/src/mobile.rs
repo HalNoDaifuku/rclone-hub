@@ -4,7 +4,9 @@
 //! Android: librclone.so を CI で Go からクロスビルドし、APK の jniLibs に同梱して dlopen する。
 //! iOS: Go の c-archive (librclone.a) を静的にリンクする(iOSは動的ロードが使えない)。
 
-use crate::types::{about_from_json, remotes_from_dump, About, RcloneFile, RemoteInfo};
+use crate::types::{
+    about_from_json, plan_paste, remotes_from_dump, size_from_json, About, RcloneFile, RemoteInfo, SizeInfo,
+};
 #[cfg(target_os = "android")]
 use libloading::{Library, Symbol};
 use serde_json::{json, Value};
@@ -174,6 +176,66 @@ pub fn import_config(app: AppHandle, text: String) -> Result<String, String> {
     let path = config_path(&app)?;
     std::fs::write(&path, text).map_err(|e| format!("保存できませんでした: {e}"))?;
     Ok("取り込みました。".to_string())
+}
+
+/// 公開(共有)リンクを作る。対応していないリモートはエラーになる。
+#[tauri::command(async)]
+pub fn public_link(app: AppHandle, remote: String, path: String) -> Result<String, String> {
+    let rclone = load(&app)?;
+    let (dir, name) = split_path(&path);
+    let v = rclone.call("operations/publiclink", &json!({ "fs": fs_of(&remote, dir), "remote": name }))?;
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    v.get("url").and_then(|u| u.as_str()).map(String::from).ok_or_else(|| "リンクを取得できませんでした".to_string())
+}
+
+/// フォルダの合計サイズ(ファイル数・バイト数)
+#[tauri::command(async)]
+pub fn folder_size(app: AppHandle, remote: String, path: String) -> Result<SizeInfo, String> {
+    let rclone = load(&app)?;
+    let v = rclone.call("operations/size", &json!({ "fs": fs_of(&remote, &path) }))?;
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    Ok(size_from_json(&v))
+}
+
+/// コピー/移動(完了まで待つ)
+#[tauri::command(async)]
+pub fn paste_entry(
+    app: AppHandle,
+    src_remote: String,
+    src_path: String,
+    is_dir: bool,
+    dst_remote: String,
+    dst_dir: String,
+    do_move: bool,
+) -> Result<(), String> {
+    let name = plan_paste(&src_remote, &src_path, &dst_remote, &dst_dir, is_dir, do_move)?;
+    let rclone = load(&app)?;
+    let dst_path = if dst_dir.trim_end_matches('/').is_empty() && !dst_dir.starts_with('/') {
+        name.clone()
+    } else {
+        format!("{}/{name}", dst_dir.trim_end_matches('/'))
+    };
+    if is_dir {
+        let method = if do_move { "sync/move" } else { "sync/copy" };
+        let mut params = json!({ "srcFs": fs_of(&src_remote, &src_path), "dstFs": fs_of(&dst_remote, &dst_path) });
+        if do_move {
+            params["deleteEmptySrcDirs"] = json!(true);
+        }
+        rclone.call(method, &params)?;
+    } else {
+        let (sd, sn) = split_path(&src_path);
+        let (dd, dn) = split_path(&dst_path);
+        let method = if do_move { "operations/movefile" } else { "operations/copyfile" };
+        rclone.call(
+            method,
+            &json!({
+                "srcFs": fs_of(&src_remote, sd), "srcRemote": sn,
+                "dstFs": fs_of(&dst_remote, dd), "dstRemote": dn,
+            }),
+        )?;
+    }
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    Ok(())
 }
 
 /// リモートの容量(使用量・空き)。対応していないリモートはエラーになる。

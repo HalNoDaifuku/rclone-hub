@@ -518,9 +518,106 @@ function hideMenu() {
   ctx.replaceChildren();
 }
 
+// --- コピー / 切り取り / 貼り付け ---
+let clip = null; // { remote, move, items: [{ full, name, isDir }] }
+
+function targetsFor(entry) {
+  // 複数選択中のファイルを右クリックしたときは、選択全体が対象
+  if (selected.size > 1 && selected.has(entry.full)) {
+    return selectedEntries().map(({ f, full }) => ({ full, name: f.Name, isDir: f.IsDir }));
+  }
+  return [{ full: entry.full, name: entry.f.Name, isDir: entry.f.IsDir }];
+}
+
+function setClip(remote, items, move) {
+  clip = { remote, move, items };
+  updatePasteButton();
+  browseMsg(`${items.length} 件を${move ? "切り取り" : "コピー"}しました。貼り付け先のフォルダを開いて「貼り付け」を押してください`);
+}
+
+function updatePasteButton() {
+  const b = $("btn-paste");
+  b.hidden = !clip;
+  if (clip) b.title = `${clip.items.length} 件を${clip.move ? "移動" : "コピー"}して貼り付け`;
+}
+
+async function pasteInto(dstDir) {
+  if (!clip) return;
+  const { remote: srcRemote, move, items } = clip;
+  const dstRemote = listing.remote;
+  if (!isMobile()) {
+    let failed = 0;
+    for (const it of items) {
+      try {
+        const [id, title] = await invoke("start_paste", {
+          srcRemote, srcPath: it.full, isDir: it.isDir, dstRemote, dstDir, doMove: move,
+        });
+        const job = jobFor(id, "transfer");
+        job.card.querySelector(".job-title").textContent = `#${id} ${title}`;
+      } catch (e) {
+        failed++;
+        browseMsg(`${it.name}: ${e}`);
+      }
+    }
+    if (move && failed === 0) clip = null;
+    updatePasteButton();
+    return;
+  }
+  await runOp(move ? "移動" : "コピー", async () => {
+    for (const it of items) {
+      await invoke("paste_entry", {
+        srcRemote, srcPath: it.full, isDir: it.isDir, dstRemote, dstDir, doMove: move,
+      });
+    }
+    if (move) {
+      clip = null;
+      updatePasteButton();
+    }
+    return `${items.length} 件`;
+  });
+}
+$("btn-paste").addEventListener("click", () => pasteInto($("path-input").value));
+
+async function shareLink(remote, full) {
+  browseMsg("共有リンクを作成中...");
+  try {
+    const url = await invoke("public_link", { remote, path: full });
+    await copyPath(url);
+    browseMsg(`共有リンクをコピーしました: ${url}`);
+  } catch (e) {
+    browseMsg(`共有リンクを作れませんでした(このサービスは非対応かもしれません): ${e}`);
+  }
+}
+
+function formatSizeJa(n) {
+  const u = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${i === 0 ? v : v.toFixed(v >= 100 ? 0 : 1)} ${u[i]}`;
+}
+
+async function showFolderSize(remote, full, name) {
+  browseMsg(`「${name}」のサイズを計算中...`);
+  try {
+    const s = await invoke("folder_size", { remote, path: full });
+    browseMsg(`「${name}」: ${formatSizeJa(s.bytes)}(${s.count} ファイル)`);
+  } catch (e) {
+    browseMsg(`サイズを計算できませんでした: ${e}`);
+  }
+}
+
 function showMenu(x, y, entry) {
-  const { remote, full, f } = entry;
   const items = [];
+  if (!entry) {
+    // 空き領域の右クリック: 貼り付けだけ
+    if (clip) items.push(["icon-clipboard-paste", "ここに貼り付け", () => pasteInto($("path-input").value)]);
+    if (items.length === 0) return;
+  } else {
+  const { remote, full, f } = entry;
   if (f.IsDir) {
     items.push(["icon-folder-open", "開く", () => { $("path-input").value = full; listCurrent(); }]);
   }
@@ -528,9 +625,15 @@ function showMenu(x, y, entry) {
   if (!f.IsDir || !isMobile()) {
     items.push(["icon-download", "ダウンロード", () => downloadEntry(remote, full, f.Name, f.IsDir)]);
   }
+  items.push(["icon-copy", "コピー", () => setClip(remote, targetsFor(entry), false)]);
+  items.push(["icon-scissors", "切り取り", () => setClip(remote, targetsFor(entry), true)]);
+  if (clip && f.IsDir) items.push(["icon-clipboard-paste", "このフォルダに貼り付け", () => pasteInto(full)]);
   items.push(["icon-clipboard-copy", "パスをコピー", () => copyPath(`${remote}:${full}`)]);
+  if (!f.IsDir) items.push(["icon-link", "共有リンクをコピー", () => shareLink(remote, full)]);
+  if (f.IsDir) items.push(["icon-ruler", "サイズを計算", () => showFolderSize(remote, full, f.Name)]);
   items.push(["icon-pencil", "名前変更", () => renameEntry(remote, full, f)]);
   items.push(["icon-trash-2", "削除", () => deleteEntry(remote, full, f), true]);
+  }
   ctx.replaceChildren();
   for (const [icon, label, fn, danger] of items) {
     const b = document.createElement("button");
@@ -554,9 +657,8 @@ function showMenu(x, y, entry) {
 const fileList = $("file-list");
 fileList.addEventListener("contextmenu", (ev) => {
   const tr = ev.target.closest("tr");
-  if (!tr || !tr._entry) return;
   ev.preventDefault();
-  showMenu(ev.clientX, ev.clientY, tr._entry);
+  showMenu(ev.clientX, ev.clientY, tr && tr._entry ? tr._entry : null);
 });
 
 // 長押し(0.5秒)でメニュー。指を動かしたら(スクロールなら)キャンセルする。
@@ -601,6 +703,34 @@ document.addEventListener("pointerdown", (ev) => {
 });
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") hideMenu();
+  // ファイル一覧のショートカット(入力欄・ダイアログ操作中は無効)
+  const t = ev.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+  if (!document.querySelector("#view-browse.active, #view-browse:not([hidden])") || !listing.remote) return;
+  if (document.querySelector("dialog[open], .modal:not([hidden])")) return;
+  const mod = ev.ctrlKey || ev.metaKey;
+  const sel = selectedEntries();
+  const asItems = () => sel.map(({ f, full }) => ({ full, name: f.Name, isDir: f.IsDir }));
+  if (mod && ev.key.toLowerCase() === "a") {
+    ev.preventDefault();
+    for (const f of listing.files) selected.add(joinPath(listing.path, f.Name));
+    renderList();
+  } else if (mod && ev.key.toLowerCase() === "c" && sel.length) {
+    ev.preventDefault();
+    setClip(listing.remote, asItems(), false);
+  } else if (mod && ev.key.toLowerCase() === "x" && sel.length) {
+    ev.preventDefault();
+    setClip(listing.remote, asItems(), true);
+  } else if (mod && ev.key.toLowerCase() === "v" && clip) {
+    ev.preventDefault();
+    pasteInto($("path-input").value);
+  } else if (ev.key === "F2" && sel.length === 1) {
+    ev.preventDefault();
+    renameEntry(listing.remote, sel[0].full, sel[0].f);
+  } else if (ev.key === "Delete" && sel.length) {
+    ev.preventDefault();
+    $("bulk-delete").click();
+  }
 });
 window.addEventListener("scroll", hideMenu, true);
 window.addEventListener("resize", hideMenu);

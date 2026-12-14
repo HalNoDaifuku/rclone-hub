@@ -7,7 +7,9 @@
 .icon-arrow-left::before { content: "\e048"; }
 .icon-arrow-up::before { content: "\e04a"; }
 .icon-clipboard-copy::before { content: "\e225"; }
+.icon-clipboard-paste::before { content: "\e3e8"; }
 .icon-cloud::before { content: "\e088"; }
+.icon-copy::before { content: "\e09e"; }
 .icon-database::before { content: "\e0ad"; }
 .icon-download::before { content: "\e0b2"; }
 .icon-file::before { content: "\e0c0"; }
@@ -31,7 +33,9 @@
 .icon-pencil::before { content: "\e1f9"; }
 .icon-play::before { content: "\e13c"; }
 .icon-refresh-cw::before { content: "\e145"; }
+.icon-ruler::before { content: "\e14b"; }
 .icon-save::before { content: "\e14d"; }
+.icon-scissors::before { content: "\e14e"; }
 .icon-server::before { content: "\e153"; }
 .icon-settings::before { content: "\e154"; }
 .icon-square::before { content: "\e167"; }
