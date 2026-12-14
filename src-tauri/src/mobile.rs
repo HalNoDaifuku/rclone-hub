@@ -4,7 +4,7 @@
 //! Android: librclone.so を CI で Go からクロスビルドし、APK の jniLibs に同梱して dlopen する。
 //! iOS: Go の c-archive (librclone.a) を静的にリンクする(iOSは動的ロードが使えない)。
 
-use crate::types::{remotes_from_dump, RcloneFile, RemoteInfo};
+use crate::types::{about_from_json, remotes_from_dump, About, RcloneFile, RemoteInfo};
 #[cfg(target_os = "android")]
 use libloading::{Library, Symbol};
 use serde_json::{json, Value};
@@ -174,6 +174,15 @@ pub fn import_config(app: AppHandle, text: String) -> Result<String, String> {
     let path = config_path(&app)?;
     std::fs::write(&path, text).map_err(|e| format!("保存できませんでした: {e}"))?;
     Ok("取り込みました。".to_string())
+}
+
+/// リモートの容量(使用量・空き)。対応していないリモートはエラーになる。
+#[tauri::command(async)]
+pub fn remote_about(app: AppHandle, remote: String) -> Result<About, String> {
+    let rclone = load(&app)?;
+    let v = rclone.call("operations/about", &json!({ "fs": format!("{remote}:") }))?;
+    CONFIG_USED.store(true, Ordering::SeqCst);
+    Ok(about_from_json(&v))
 }
 
 /// リモートの名前と種類の一覧(認証情報は返さない)

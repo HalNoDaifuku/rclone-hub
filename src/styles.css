@@ -256,3 +256,10 @@ html.dark #pick-list { border-color: #343950; }
 html.dark #pick-list li { border-bottom-color: #2d3145; }
 html.dark .banner { background: #3a3014; color: #ffe69c; border-color: #5c4a14; }
 html.dark dialog::backdrop { background: rgba(0, 0, 0, .6); }
+
+/* リモートの容量表示 */
+.usage { width: 100%; display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.usage .bar { width: 100%; height: 6px; border-radius: 3px; background: #e3e6ef; overflow: hidden; }
+.usage .fill { height: 100%; background: #6c8cff; }
+.usage .fill.warn { background: #e5534b; }
+html.dark .usage .bar { background: #343950; }

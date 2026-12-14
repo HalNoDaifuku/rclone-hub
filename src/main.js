@@ -120,10 +120,56 @@ function renderRemoteGrid() {
     name.textContent = r.name;
     const type = document.createElement("small");
     type.textContent = r.type || "";
-    card.append(remoteIcon(r.type), name, type);
+    const usage = document.createElement("div");
+    usage.className = "usage";
+    usage.hidden = true;
+    card.append(remoteIcon(r.type), name, type, usage);
     card.addEventListener("click", () => openRemote(r.name));
     grid.appendChild(card);
+    aboutQueue.push({ name: r.name, usage });
   }
+  runAboutQueue();
+}
+
+// 容量表示は、カードを先に出してから、少しずつ(同時2件まで)取得して後から足す。
+// 非対応のリモートや、つながらないリモートは何も出さない。
+const aboutQueue = [];
+let aboutRunning = 0;
+function runAboutQueue() {
+  while (aboutRunning < 2 && aboutQueue.length > 0) {
+    const { name, usage } = aboutQueue.shift();
+    aboutRunning++;
+    invoke("remote_about", { remote: name })
+      .then((a) => showUsage(usage, a))
+      .catch(() => {})
+      .finally(() => {
+        aboutRunning--;
+        runAboutQueue();
+      });
+  }
+}
+
+function showUsage(el, a) {
+  if (!el.isConnected || (a.used == null && a.total == null)) return;
+  const text = document.createElement("small");
+  if (a.total != null && a.used != null && a.total > 0) {
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const fill = document.createElement("div");
+    fill.className = "fill";
+    const pct = Math.min(100, (a.used / a.total) * 100);
+    fill.style.width = `${pct}%`;
+    if (pct >= 90) fill.classList.add("warn");
+    bar.appendChild(fill);
+    el.appendChild(bar);
+    text.textContent = `${formatSize(a.used)} / ${formatSize(a.total)}`;
+  } else if (a.used != null) {
+    text.textContent = `使用 ${formatSize(a.used)}`;
+  } else {
+    text.textContent = `容量 ${formatSize(a.total)}`;
+  }
+  el.appendChild(text);
+  el.hidden = false;
 }
 
 function openRemote(name) {
