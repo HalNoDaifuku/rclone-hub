@@ -76,6 +76,8 @@ jobs:
           if pick "$LIN"; then add '{"name":"linux","os":"ubuntu-22.04","bundles":"deb,appimage","timeout":15}'; fi
           if pick "$WIN"; then add '{"name":"windows","os":"windows-latest","bundles":"nsis","timeout":20}'; fi
           if pick "$MAC"; then add '{"name":"macos","os":"macos-latest","bundles":"dmg","timeout":15}'; fi
+          # Intel Mac(macOSのチェックボックスで一緒に動く)
+          if pick "$MAC"; then add '{"name":"macos-intel","os":"macos-15-intel","bundles":"dmg","timeout":20}'; fi
           echo "matrix=$m" >> "$GITHUB_OUTPUT"
           if [ "$m" = '[]' ]; then echo "any=false" >> "$GITHUB_OUTPUT"; else echo "any=true" >> "$GITHUB_OUTPUT"; fi
           if pick "$AND"; then echo "android=true" >> "$GITHUB_OUTPUT"; else echo "android=false" >> "$GITHUB_OUTPUT"; fi
@@ -123,7 +125,7 @@ jobs:
         run: |
           case "${{ matrix.name }}" in
             linux) curl -fsSL https://rclone.org/install.sh | sudo bash ;;
-            macos) brew install rclone ;;
+            macos|macos-intel) brew install rclone ;;
             windows) choco install rclone -y --no-progress; echo "C:\\ProgramData\\chocolatey\\bin" >> "$GITHUB_PATH" ;;
           esac
 
