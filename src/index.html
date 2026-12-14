@@ -109,6 +109,24 @@
           <button class="pick-btn" data-target="sync-dest" title="フォルダを選ぶ"><i class="icon-folder-open"></i> 選択</button>
           <button id="btn-sync">同期開始</button>
         </div>
+        <div class="row sync-opts">
+          <label>方式
+            <select id="sync-mode">
+              <option value="sync">同期(同期先を同期元に合わせる。不要なファイルは削除)</option>
+              <option value="copy">コピー(追加・更新のみ。削除しない)</option>
+            </select>
+          </label>
+          <label>速度制限
+            <input id="sync-bwlimit" type="text" placeholder="例: 2M(空欄で無制限)" size="14" />
+          </label>
+        </div>
+        <label class="row watch-opt">
+          <input id="sync-dryrun" type="checkbox" />
+          ドライラン(実際には変更せず、何が起きるかだけ確認する)
+        </label>
+        <div class="row">
+          <textarea id="sync-excludes" rows="3" placeholder="除外するファイル(1行に1つ。例: *.tmp / node_modules/** / .git/**)"></textarea>
+        </div>
         <label class="row desktop-only watch-opt">
           <input id="sync-watch" type="checkbox" />
           同期元の変更を検知して自動で同期し続ける(同期元がこのパソコンのフォルダのとき)

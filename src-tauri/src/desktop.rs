@@ -1,7 +1,7 @@
 //! デスクトップ版: rclone の実行ファイルをサブプロセスとして都度呼び出す。
 
 use crate::types::{
-    about_from_json, plan_paste, remotes_from_dump, size_from_json, About, RcloneFile, RemoteInfo, SizeInfo,
+    about_from_json, plan_paste, remotes_from_dump, size_from_json, About, RcloneFile, RemoteInfo, SizeInfo, SyncOptions,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -315,10 +315,14 @@ fn run_sync_once(
     id: u32,
     source: &str,
     dest: &str,
+    opts: &SyncOptions,
     cur: &Arc<Mutex<Option<Child>>>,
     stop: &AtomicBool,
 ) -> bool {
-    run_rclone_once(app, id, &["sync", source, dest], cur, stop)
+    let extra = opts.extra_args();
+    let mut args: Vec<&str> = vec![opts.subcommand(), source, dest];
+    args.extend(extra.iter().map(|x| x.as_str()));
+    run_rclone_once(app, id, &args, cur, stop)
 }
 
 /// rclone を進捗つき(--use-json-log)で1回実行して終わりを待つ。成功なら true。
@@ -381,7 +385,7 @@ fn run_rclone_once(
     ok && !stop.load(Ordering::SeqCst)
 }
 
-fn run_job(app: Emit, id: u32, source: String, dest: String, watch: bool, job: SyncJobHandle) {
+fn run_job(app: Emit, id: u32, source: String, dest: String, watch: bool, opts: SyncOptions, job: SyncJobHandle) {
     let SyncJobHandle { stop, child } = job;
 
     // 変更検知の準備(同期元がローカルフォルダのときだけ可能)
@@ -413,7 +417,7 @@ fn run_job(app: Emit, id: u32, source: String, dest: String, watch: bool, job: S
 
     loop {
         emit_state(&app, id, "running");
-        let ok = run_sync_once(&app, id, &source, &dest, &child, &stop);
+        let ok = run_sync_once(&app, id, &source, &dest, &opts, &child, &stop);
         if stop.load(Ordering::SeqCst) {
             emit_state(&app, id, "stopped");
             return;
@@ -614,6 +618,19 @@ pub fn spawn_job(
     dest: String,
     watch: bool,
 ) -> Result<u32, String> {
+    spawn_job_with(jobs, emit, source, dest, watch, SyncOptions::default())
+}
+
+/// オプション(同期方式・ドライラン・速度制限・除外)つきで同期ジョブを開始する
+pub fn spawn_job_with(
+    jobs: &Arc<JobState>,
+    emit: Emit,
+    source: String,
+    dest: String,
+    watch: bool,
+    mut opts: SyncOptions,
+) -> Result<u32, String> {
+    opts.normalize()?;
     if watch && !Path::new(&source).is_dir() {
         return Err("変更検知は、同期元がこのパソコン上の既存フォルダのときだけ使えます".to_string());
     }
@@ -622,7 +639,7 @@ pub fn spawn_job(
 
     let jobs = jobs.clone();
     std::thread::spawn(move || {
-        run_job(emit, id, source, dest, watch, SyncJobHandle { stop, child });
+        run_job(emit, id, source, dest, watch, opts, SyncJobHandle { stop, child });
         if let Ok(mut m) = jobs.jobs.lock() {
             m.remove(&id);
         }
@@ -652,11 +669,12 @@ pub fn start_sync(
     source: String,
     dest: String,
     watch: Option<bool>,
+    options: Option<SyncOptions>,
 ) -> Result<u32, String> {
     let emit: Emit = Arc::new(move |name, payload| {
         let _ = app.emit(name, payload);
     });
-    spawn_job(state.inner(), emit, source, dest, watch.unwrap_or(false))
+    spawn_job_with(state.inner(), emit, source, dest, watch.unwrap_or(false), options.unwrap_or_default())
 }
 
 #[tauri::command]
@@ -976,5 +994,44 @@ mod tests {
         assert_eq!((s.count, s.bytes), (2, 1024));
         // ローカルは共有リンクに対応していないので、エラーとして返る(落ちない)
         assert!(public_link(":local".into(), root.join("a.bin").to_string_lossy().to_string()).is_err());
+    }
+
+    #[test]
+    fn sync_options_copy_exclude_and_dry_run() {
+        let root = tmp("opts");
+        let src = root.join("src");
+        let dst = root.join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(src.join("keep.txt"), "k").unwrap();
+        fs::write(src.join("skip.tmp"), "t").unwrap();
+        fs::write(dst.join("old.txt"), "o").unwrap();
+        let jobs = Arc::new(JobState::default());
+        let (emit, log) = recorder();
+        let s = src.to_string_lossy().to_string();
+        let d = dst.to_string_lossy().to_string();
+        let run = |opts: SyncOptions| {
+            let id = spawn_job_with(&jobs, emit.clone(), s.clone(), d.clone(), false, opts).unwrap();
+            wait("同期の終了", 30, || states(&log, id).last().map(|x| x == "done" || x == "failed").unwrap_or(false));
+            assert_eq!(states(&log, id).last().unwrap(), "done");
+        };
+
+        // ドライラン: 何も変わらない
+        run(SyncOptions { dry_run: true, ..Default::default() });
+        assert!(!dst.join("keep.txt").exists());
+        assert!(dst.join("old.txt").exists());
+
+        // コピー+除外: 追加だけ行い、削除しない。*.tmp は送らない
+        run(SyncOptions { mode: "copy".into(), excludes: vec!["*.tmp".into()], bwlimit: "10M".into(), ..Default::default() });
+        assert!(dst.join("keep.txt").exists());
+        assert!(!dst.join("skip.tmp").exists());
+        assert!(dst.join("old.txt").exists());
+
+        // 同期: 同期先にだけあるファイルは消える
+        run(SyncOptions { excludes: vec!["*.tmp".into()], ..Default::default() });
+        assert!(!dst.join("old.txt").exists());
+
+        // 不正な設定は開始前に弾く
+        assert!(spawn_job_with(&jobs, emit.clone(), s.clone(), d.clone(), false, SyncOptions { bwlimit: "abc".into(), ..Default::default() }).is_err());
     }
 }

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
+use crate::types::SyncOptions;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Profile {
     /// 空なら新規。保存時に割り当てる
@@ -20,6 +22,9 @@ pub struct Profile {
     /// アプリを起動したときに自動で開始する
     #[serde(default)]
     pub autostart: bool,
+    /// 同期方式・ドライラン・速度制限・除外
+    #[serde(default)]
+    pub options: SyncOptions,
 }
 
 /// 保存ファイルを読む。無ければ空。壊れている場合は、上書きして消してしまわないようエラーにする。
@@ -60,6 +65,7 @@ pub fn upsert(list: &mut Vec<Profile>, mut p: Profile) -> Result<Profile, String
     p.name = p.name.trim().to_string();
     p.source = p.source.trim().to_string();
     p.dest = p.dest.trim().to_string();
+    p.options.normalize()?;
     if p.name.is_empty() {
         return Err("名前を入力してください".to_string());
     }
@@ -131,6 +137,7 @@ mod tests {
             dest: "/tmp/b".into(),
             watch: false,
             autostart: true,
+            options: Default::default(),
         }
     }
 
@@ -196,5 +203,22 @@ mod tests {
         std::fs::write(&path, r#"[{"name":"n","source":"s","dest":"d"}]"#).unwrap();
         let l = load(&path).unwrap();
         assert!(!l[0].watch && !l[0].autostart && l[0].id.is_empty());
+    }
+
+    #[test]
+    fn options_are_validated_and_normalized_on_save() {
+        let mut list = Vec::new();
+        let mut a = p("a");
+        a.options.bwlimit = " 1M ".into();
+        a.options.excludes = vec![" *.tmp ".into(), " ".into()];
+        let saved = upsert(&mut list, a).unwrap();
+        assert_eq!(saved.options.mode, "sync");
+        assert_eq!(saved.options.bwlimit, "1M");
+        assert_eq!(saved.options.excludes, vec!["*.tmp"]);
+
+        let mut bad = p("b");
+        bad.options.bwlimit = "fast".into();
+        assert!(upsert(&mut list, bad).is_err());
+        assert_eq!(list.len(), 1);
     }
 }

@@ -52,6 +52,76 @@ pub fn about_from_json(v: &serde_json::Value) -> About {
     About { total: n("total"), used: n("used"), free: n("free") }
 }
 
+/// 同期のオプション(プロファイルに保存し、rcloneの引数に変換する)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct SyncOptions {
+    /// "sync"(同期先を同期元に合わせる・不要なファイルは削除) / "copy"(追加・更新だけで削除しない)。空は sync
+    #[serde(default)]
+    pub mode: String,
+    /// 実際には変更せず、何が起きるかだけ確認する
+    #[serde(default)]
+    pub dry_run: bool,
+    /// 転送速度の上限。例: "2M"(2MiB/秒)。空なら無制限
+    #[serde(default)]
+    pub bwlimit: String,
+    /// 除外するパターン(1行1つ)。例: "*.tmp" "node_modules/**"
+    #[serde(default)]
+    pub excludes: Vec<String>,
+}
+
+impl SyncOptions {
+    /// 不正な値を弾き、整形する
+    pub fn normalize(&mut self) -> Result<(), String> {
+        self.mode = match self.mode.trim() {
+            "" | "sync" => "sync".to_string(),
+            "copy" => "copy".to_string(),
+            other => return Err(format!("不明な同期方式です: {other}")),
+        };
+        self.bwlimit = self.bwlimit.trim().to_string();
+        if !self.bwlimit.is_empty() && !valid_bwlimit(&self.bwlimit) {
+            return Err("速度制限は「2M」「500K」のように数字+単位(B/K/M/G)で入力してください".to_string());
+        }
+        self.excludes = self
+            .excludes
+            .iter()
+            .map(|e| e.trim().to_string())
+            .filter(|e| !e.is_empty())
+            .collect();
+        Ok(())
+    }
+
+    pub fn subcommand(&self) -> &'static str {
+        if self.mode == "copy" {
+            "copy"
+        } else {
+            "sync"
+        }
+    }
+
+    /// サブコマンドの後ろに付ける追加引数
+    pub fn extra_args(&self) -> Vec<String> {
+        let mut a = Vec::new();
+        if self.dry_run {
+            a.push("--dry-run".to_string());
+        }
+        if !self.bwlimit.is_empty() {
+            a.push(format!("--bwlimit={}", self.bwlimit));
+        }
+        for e in &self.excludes {
+            a.push(format!("--exclude={e}"));
+        }
+        a
+    }
+}
+
+fn valid_bwlimit(s: &str) -> bool {
+    let digits_end = s.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(s.len());
+    let (num, unit) = s.split_at(digits_end);
+    !num.is_empty()
+        && num.parse::<f64>().map(|v| v > 0.0).unwrap_or(false)
+        && matches!(unit, "" | "b" | "B" | "k" | "K" | "M" | "G" | "T" | "P")
+}
+
 /// フォルダの合計サイズ
 #[derive(Debug, Serialize, PartialEq, Default)]
 pub struct SizeInfo {
@@ -143,6 +213,34 @@ mod tests {
         // 名前の前に似た名前があっても誤判定しない(x/dir2 は x/dir の中ではない)
         assert_eq!(plan_paste("a", "x/dir", "a", "x/dir2", true, false).unwrap(), "dir");
         assert!(plan_paste("a", "/", "a", "x", true, false).is_err());
+    }
+
+    #[test]
+    fn sync_options_normalize_and_args() {
+        let mut o = SyncOptions::default();
+        o.normalize().unwrap();
+        assert_eq!(o.subcommand(), "sync");
+        assert!(o.extra_args().is_empty());
+
+        let mut o = SyncOptions {
+            mode: "copy".into(),
+            dry_run: true,
+            bwlimit: " 2M ".into(),
+            excludes: vec![" *.tmp ".into(), "".into(), "a/**".into()],
+        };
+        o.normalize().unwrap();
+        assert_eq!(o.subcommand(), "copy");
+        assert_eq!(o.extra_args(), vec!["--dry-run", "--bwlimit=2M", "--exclude=*.tmp", "--exclude=a/**"]);
+
+        for bad in ["fast", "0", "-1M", "2X", "M"] {
+            let mut o = SyncOptions { bwlimit: bad.into(), ..Default::default() };
+            assert!(o.normalize().is_err(), "{bad}");
+        }
+        let mut o = SyncOptions { mode: "delete".into(), ..Default::default() };
+        assert!(o.normalize().is_err());
+        // 古い保存データ(項目なし)も読める
+        let o: SyncOptions = serde_json::from_str("{}").unwrap();
+        assert_eq!(o, SyncOptions::default());
     }
 
     #[test]

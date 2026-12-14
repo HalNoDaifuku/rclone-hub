@@ -1091,6 +1091,7 @@ $("btn-sync").addEventListener("click", async () => {
   const source = $("sync-source").value.trim();
   const dest = $("sync-dest").value.trim();
   const watch = $("sync-watch").checked;
+  const options = formOptions();
   const msg = $("sync-msg");
   msg.textContent = "";
   if (!source || !dest) {
@@ -1098,7 +1099,7 @@ $("btn-sync").addEventListener("click", async () => {
     return;
   }
   try {
-    const id = await invoke("start_sync", { source, dest, watch });
+    const id = await invoke("start_sync", { source, dest, watch, options });
     const job = jobFor(id);
     // 先にイベントでカードが作られていた場合に備えて、題名を設定する
     job.card.querySelector(".job-title").textContent = `#${id} ${source} → ${dest}${watch ? "(変更検知)" : ""}`;
@@ -1137,7 +1138,7 @@ async function loadProfiles() {
 async function startProfile(p) {
   if (isProfileActive(p.id)) return;
   try {
-    const id = await invoke("start_sync", { source: p.source, dest: p.dest, watch: p.watch });
+    const id = await invoke("start_sync", { source: p.source, dest: p.dest, watch: p.watch, options: p.options });
     const state = lastJobState.get(id) ?? "running";
     if (ACTIVE_STATES.includes(state)) jobProfile.set(id, p.id);
     profileJob.set(p.id, { jobId: id, state });
@@ -1159,6 +1160,15 @@ async function stopProfile(p) {
   }
 }
 
+function formOptions() {
+  return {
+    mode: $("sync-mode").value,
+    dry_run: $("sync-dryrun").checked,
+    bwlimit: $("sync-bwlimit").value,
+    excludes: $("sync-excludes").value.split("\n"),
+  };
+}
+
 function fillForm(p) {
   editingProfileId = p?.id ?? "";
   $("profile-name").value = p?.name ?? "";
@@ -1166,6 +1176,11 @@ function fillForm(p) {
   $("sync-dest").value = p?.dest ?? "";
   $("sync-watch").checked = p?.watch ?? false;
   $("sync-autostart").checked = p?.autostart ?? false;
+  const o = p?.options ?? {};
+  $("sync-mode").value = o.mode || "sync";
+  $("sync-bwlimit").value = o.bwlimit ?? "";
+  $("sync-dryrun").checked = o.dry_run ?? false;
+  $("sync-excludes").value = (o.excludes ?? []).join("\n");
   $("form-title").textContent = p ? `「${p.name}」を編集` : "新しい同期";
 }
 
@@ -1210,7 +1225,14 @@ function renderProfiles() {
     paths.textContent = `${p.source} → ${p.dest}`;
     const badges = document.createElement("div");
     badges.className = "profile-badges";
-    for (const [on, label] of [[p.watch, "変更検知"], [p.autostart, "起動時に自動開始"]]) {
+    for (const [on, label] of [
+      [p.watch, "変更検知"],
+      [p.autostart, "起動時に自動開始"],
+      [p.options?.mode === "copy", "コピー(削除しない)"],
+      [p.options?.dry_run, "ドライラン"],
+      [p.options?.bwlimit, `速度制限 ${p.options?.bwlimit}`],
+      [p.options?.excludes?.length, `除外 ${p.options?.excludes?.length} 件`],
+    ]) {
       if (!on) continue;
       const b = document.createElement("span");
       b.className = "badge";
@@ -1258,6 +1280,7 @@ $("btn-save-profile").addEventListener("click", async () => {
         dest: $("sync-dest").value,
         watch: $("sync-watch").checked,
         autostart: $("sync-autostart").checked,
+        options: formOptions(),
       },
     });
     await loadProfiles();
