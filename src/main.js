@@ -1165,6 +1165,7 @@ function formOptions() {
     mode: $("sync-mode").value,
     dry_run: $("sync-dryrun").checked,
     bwlimit: $("sync-bwlimit").value,
+    interval_secs: Math.max(0, Math.round(Number($("sync-interval").value) || 0)) * 60,
     excludes: $("sync-excludes").value.split("\n"),
   };
 }
@@ -1179,6 +1180,7 @@ function fillForm(p) {
   const o = p?.options ?? {};
   $("sync-mode").value = o.mode || "sync";
   $("sync-bwlimit").value = o.bwlimit ?? "";
+  $("sync-interval").value = Math.round((o.interval_secs ?? 0) / 60);
   $("sync-dryrun").checked = o.dry_run ?? false;
   $("sync-excludes").value = (o.excludes ?? []).join("\n");
   $("form-title").textContent = p ? `「${p.name}」を編集` : "新しい同期";
@@ -1229,6 +1231,7 @@ function renderProfiles() {
       [p.watch, "変更検知"],
       [p.autostart, "起動時に自動開始"],
       [p.options?.mode === "copy", "コピー(削除しない)"],
+      [p.options?.interval_secs, `${Math.round((p.options?.interval_secs ?? 0) / 60)}分ごと`],
       [p.options?.dry_run, "ドライラン"],
       [p.options?.bwlimit, `速度制限 ${p.options?.bwlimit}`],
       [p.options?.excludes?.length, `除外 ${p.options?.excludes?.length} 件`],

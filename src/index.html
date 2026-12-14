@@ -120,6 +120,12 @@
             <input id="sync-bwlimit" type="text" placeholder="例: 2M(空欄で無制限)" size="14" />
           </label>
         </div>
+        <div class="row sync-opts">
+          <label>定期実行
+            <input id="sync-interval" type="number" min="0" max="10080" step="1" value="0" style="width:90px" />
+            分ごと(0で無効)
+          </label>
+        </div>
         <label class="row watch-opt">
           <input id="sync-dryrun" type="checkbox" />
           ドライラン(実際には変更せず、何が起きるかだけ確認する)

@@ -67,6 +67,9 @@ pub struct SyncOptions {
     /// 除外するパターン(1行1つ)。例: "*.tmp" "node_modules/**"
     #[serde(default)]
     pub excludes: Vec<String>,
+    /// 一定間隔(秒)で繰り返し同期する。0なら繰り返さない(変更検知とは併用可)
+    #[serde(default)]
+    pub interval_secs: u32,
 }
 
 impl SyncOptions {
@@ -80,6 +83,9 @@ impl SyncOptions {
         self.bwlimit = self.bwlimit.trim().to_string();
         if !self.bwlimit.is_empty() && !valid_bwlimit(&self.bwlimit) {
             return Err("速度制限は「2M」「500K」のように数字+単位(B/K/M/G)で入力してください".to_string());
+        }
+        if self.interval_secs != 0 && !(1..=7 * 24 * 3600).contains(&self.interval_secs) {
+            return Err("実行間隔は1秒〜7日の範囲で指定してください".to_string());
         }
         self.excludes = self
             .excludes
@@ -227,6 +233,7 @@ mod tests {
             dry_run: true,
             bwlimit: " 2M ".into(),
             excludes: vec![" *.tmp ".into(), "".into(), "a/**".into()],
+            interval_secs: 60,
         };
         o.normalize().unwrap();
         assert_eq!(o.subcommand(), "copy");
@@ -236,6 +243,8 @@ mod tests {
             let mut o = SyncOptions { bwlimit: bad.into(), ..Default::default() };
             assert!(o.normalize().is_err(), "{bad}");
         }
+        let mut o = SyncOptions { interval_secs: 999_999_999, ..Default::default() };
+        assert!(o.normalize().is_err());
         let mut o = SyncOptions { mode: "delete".into(), ..Default::default() };
         assert!(o.normalize().is_err());
         // 古い保存データ(項目なし)も読める

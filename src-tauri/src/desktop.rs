@@ -422,14 +422,19 @@ fn run_job(app: Emit, id: u32, source: String, dest: String, watch: bool, opts: 
             emit_state(&app, id, "stopped");
             return;
         }
-        if !watch {
+        if !watch && opts.interval_secs == 0 {
             emit_state(&app, id, if ok { "done" } else { "failed" });
             return;
         }
         emit_state(&app, id, if ok { "idle" } else { "idle-error" });
 
-        // 次の変更を待つ。変更が落ち着く(2秒間静かになる)まで待ってから同期する
+        // 次の変更(または次の定期実行の時刻)を待つ。変更が落ち着く(2秒間静かになる)まで待ってから同期する
+        let next_run = (opts.interval_secs > 0)
+            .then(|| std::time::Instant::now() + Duration::from_secs(opts.interval_secs as u64));
         loop {
+            if next_run.map(|t| std::time::Instant::now() >= t).unwrap_or(false) {
+                break;
+            }
             if stop.load(Ordering::SeqCst) {
                 emit_state(&app, id, "stopped");
                 return;
@@ -1033,5 +1038,26 @@ mod tests {
 
         // 不正な設定は開始前に弾く
         assert!(spawn_job_with(&jobs, emit.clone(), s.clone(), d.clone(), false, SyncOptions { bwlimit: "abc".into(), ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn interval_runs_repeatedly_until_stopped() {
+        let root = tmp("interval");
+        let src = root.join("src");
+        let dst = root.join("dst");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        fs::write(src.join("a.txt"), "a").unwrap();
+        let jobs = Arc::new(JobState::default());
+        let (emit, log) = recorder();
+        let opts = SyncOptions { interval_secs: 2, ..Default::default() };
+        let id = spawn_job_with(&jobs, emit, src.to_string_lossy().into(), dst.to_string_lossy().into(), false, opts).unwrap();
+        wait("最初の同期", 30, || dst.join("a.txt").exists());
+        // 変更検知なしでも、次の定期実行で新しいファイルが届く
+        fs::write(src.join("b.txt"), "b").unwrap();
+        wait("定期実行", 30, || dst.join("b.txt").exists());
+        assert!(states(&log, id).iter().any(|x| x == "idle"));
+        stop_job(&jobs, id).unwrap();
+        wait("停止", 15, || states(&log, id).last().map(|x| x == "stopped").unwrap_or(false));
     }
 }
