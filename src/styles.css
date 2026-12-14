@@ -226,3 +226,33 @@ h2 { font-size: 15px; margin: 18px 0 8px; }
 /* 警告バナー */
 .banner { background: #fff3cd; color: #664d03; border: 1px solid #ffe69c; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .banner button { padding: 4px 10px; border: none; border-radius: 6px; background: #6c8cff; color: #fff; cursor: pointer; }
+
+/* ダークテーマ(html.dark は index.html の先頭のスクリプトが付け外しする) */
+html.dark { color-scheme: dark; }
+html.dark body { background: #14161f; color: #e6e8f0; }
+html.dark .note, html.dark .profile-paths, html.dark .profile-state, html.dark .job-state, html.dark .job-progress,
+html.dark .remote-card small { color: #9aa0b8; }
+html.dark .file-table, html.dark .remote-card, html.dark .job-card, html.dark .profile-row,
+html.dark dialog, html.dark .ctx { background: #1f2230; color: #e6e8f0; }
+html.dark .file-table th, html.dark code { background: #2a2e40; }
+html.dark .file-table th.sortable:hover { background: #343950; }
+html.dark .file-table th, html.dark .file-table td { border-bottom-color: #2d3145; }
+html.dark .remote-card { border-color: #343950; }
+html.dark .remote-card:hover, html.dark .file-table tr.is-dir:hover, html.dark #pick-list li:hover,
+html.dark .ctx button:hover, html.dark .file-table td.actions button:hover { background: #2a3050; }
+html.dark .file-table tr.selected, html.dark .bulk-bar { background: #2b3358; }
+html.dark .remote-icon { background: #2a2e40; }
+html.dark .row input, html.dark .row select, html.dark textarea, html.dark dialog input[type=text] {
+  background: #1a1d2a; color: #e6e8f0; border-color: #343950;
+}
+html.dark .ctx button, html.dark .breadcrumb .current { color: #e6e8f0; }
+html.dark .ctx button.danger { color: #ff7b72; }
+html.dark .breadcrumb button { color: #8fa8ff; }
+html.dark .breadcrumb button:hover { background: #2a3050; }
+html.dark .badge { background: #2b3358; color: #a9bbff; }
+html.dark .secondary, html.dark .bulk-bar #bulk-clear, html.dark .pick-btn, html.dark .dlg-buttons button,
+html.dark .profile-row button.secondary { background: #343950; color: #e6e8f0; }
+html.dark #pick-list { border-color: #343950; }
+html.dark #pick-list li { border-bottom-color: #2d3145; }
+html.dark .banner { background: #3a3014; color: #ffe69c; border-color: #5c4a14; }
+html.dark dialog::backdrop { background: rgba(0, 0, 0, .6); }

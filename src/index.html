@@ -4,6 +4,26 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>rclonehub</title>
+<script>
+// 画面のちらつきを避けるため、描画前にテーマを決める(auto=OSの設定に合わせる)
+(function () {
+  var pref = "auto";
+  try { pref = localStorage.getItem("theme") || "auto"; } catch (e) {}
+  var mq = window.matchMedia("(prefers-color-scheme: dark)");
+  function apply() {
+    var dark = pref === "dark" || (pref === "auto" && mq.matches);
+    document.documentElement.classList.toggle("dark", dark);
+  }
+  window.__setTheme = function (p) {
+    pref = p;
+    try { localStorage.setItem("theme", p); } catch (e) {}
+    apply();
+  };
+  window.__getTheme = function () { return pref; };
+  mq.addEventListener("change", apply);
+  apply();
+})();
+</script>
 <link rel="stylesheet" href="fonts/icons.css" />
 <link rel="stylesheet" href="styles.css" />
 </head>
@@ -119,6 +139,16 @@
       <!-- 設定画面(モバイルのみ): rclone.conf の取り込み -->
       <section id="view-settings" class="view">
         <h1>設定</h1>
+
+        <h2>表示</h2>
+        <div class="row">
+          <label for="theme-select">テーマ</label>
+          <select id="theme-select">
+            <option value="auto">自動(OSの設定に合わせる)</option>
+            <option value="light">ライト</option>
+            <option value="dark">ダーク</option>
+          </select>
+        </div>
 
         <div class="desktop-only">
           <h2>rclone</h2>

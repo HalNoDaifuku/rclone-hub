@@ -1144,6 +1144,10 @@ $("btn-import").addEventListener("click", async () => {
   }
 });
 
+// --- テーマ(自動 / ライト / ダーク) ---
+$("theme-select").value = window.__getTheme ? window.__getTheme() : "auto";
+$("theme-select").addEventListener("change", (ev) => window.__setTheme(ev.target.value));
+
 // --- rclone の場所(デスクトップ) ---
 async function checkRclone() {
   const banner = $("rclone-banner");
@@ -1208,8 +1212,13 @@ $("btn-rclone-save").addEventListener("click", async () => {
     }
   }
   if (!mobile) {
-    await loadRcloneSettings();
-    await checkRclone();
+    // 設定の読み込みに失敗しても、他の機能は使えるようにする
+    try {
+      await loadRcloneSettings();
+      await checkRclone();
+    } catch (e) {
+      console.error("設定の読み込みに失敗:", e);
+    }
   }
   await loadRemotes();
   if (!mobile) {
