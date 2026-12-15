@@ -120,7 +120,7 @@ impl SyncOptions {
     }
 }
 
-fn valid_bwlimit(s: &str) -> bool {
+pub fn valid_bwlimit(s: &str) -> bool {
     let digits_end = s.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(s.len());
     let (num, unit) = s.split_at(digits_end);
     !num.is_empty()

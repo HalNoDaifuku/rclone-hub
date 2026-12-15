@@ -381,9 +381,10 @@ fn run_rclone_once(
     cur: &Arc<Mutex<Option<Child>>>,
     stop: &AtomicBool,
 ) -> bool {
+    // 全体設定を先に置く(あとから指定したプロファイル側の速度制限が優先される)
     let spawned = rclone_cmd()
+        .args(crate::settings::global_args(&crate::settings::current()))
         .args(args)
-        .args(crate::settings::transfers_arg(crate::settings::current().transfers))
         .args(["--use-json-log", "--stats", "1s", "-v"])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

@@ -1484,6 +1484,7 @@ async function loadRcloneSettings() {
   $("set-tray").checked = st.close_to_tray ?? true;
   $("set-notify").checked = st.notify_on_failure ?? true;
   $("set-transfers").value = st.transfers ?? 0;
+  $("set-bwlimit").value = st.bwlimit ?? "";
 }
 
 invoke("get_launch_at_login").then((v) => ($("set-login").checked = v)).catch(() => {});
@@ -1502,6 +1503,21 @@ $("set-transfers").addEventListener("change", async () => {
   try {
     const cur = await invoke("get_settings");
     await invoke("save_settings", { settings: { ...cur, transfers: n } });
+  } catch (e) {
+    $("rclone-msg").textContent = `保存できません: ${e}`;
+  }
+});
+
+$("btn-save-bwlimit").addEventListener("click", async () => {
+  const v = $("set-bwlimit").value.trim();
+  if (v && !/^\d+(\.\d+)?[bBkKMGTP]?$/.test(v) || Number(v.replace(/[^\d.]/g, "")) === 0 && v) {
+    $("rclone-msg").textContent = "速度制限は「5M」「500K」のように数字+単位(B/K/M/G)で入力してください";
+    return;
+  }
+  try {
+    const cur = await invoke("get_settings");
+    await invoke("save_settings", { settings: { ...cur, bwlimit: v } });
+    $("rclone-msg").textContent = v ? `全体の速度制限を ${v} にしました` : "全体の速度制限を解除しました";
   } catch (e) {
     $("rclone-msg").textContent = `保存できません: ${e}`;
   }

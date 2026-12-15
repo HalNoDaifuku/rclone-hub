@@ -16,11 +16,13 @@ pub struct Settings {
     pub notify_on_failure: bool,
     /// 同時にいくつのファイルを転送するか(0 = rcloneの既定の4)
     pub transfers: u32,
+    /// 全体の転送速度の上限(例: "5M")。空なら無制限。プロファイル側の設定が優先される
+    pub bwlimit: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { rclone_path: String::new(), close_to_tray: true, notify_on_failure: true, transfers: 0 }
+        Settings { rclone_path: String::new(), close_to_tray: true, notify_on_failure: true, transfers: 0, bwlimit: String::new() }
     }
 }
 
@@ -72,6 +74,17 @@ pub fn find_in_dirs(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
 /// 同時転送数の引数。範囲外の値は無視して既定に任せる。
 pub fn transfers_arg(n: u32) -> Option<String> {
     (1..=64).contains(&n).then(|| format!("--transfers={n}"))
+}
+
+/// 設定の全体共通オプション(同時転送数・速度制限)をrcloneの引数にする
+pub fn global_args(s: &Settings) -> Vec<String> {
+    let mut a = Vec::new();
+    a.extend(transfers_arg(s.transfers));
+    let bw = s.bwlimit.trim();
+    if !bw.is_empty() && crate::types::valid_bwlimit(bw) {
+        a.push(format!("--bwlimit={bw}"));
+    }
+    a
 }
 
 /// 実際に起動するときのコマンド名(設定 > 探して見つかった場所 > "rclone")
@@ -158,7 +171,7 @@ mod tests {
         let d = tmpdir("rt");
         let path = d.join("settings.json");
         assert_eq!(load(&path).unwrap(), Settings::default());
-        let s = Settings { rclone_path: "/opt/x/rclone".into(), close_to_tray: false, notify_on_failure: false, transfers: 8 };
+        let s = Settings { rclone_path: "/opt/x/rclone".into(), close_to_tray: false, notify_on_failure: false, transfers: 8, bwlimit: "5M".into() };
         save_to(&path, &s).unwrap();
         assert_eq!(load(&path).unwrap(), s);
         // 将来の項目が増えても古いファイルを読める / 知らない項目があっても読める
@@ -171,6 +184,14 @@ mod tests {
         assert!(old.close_to_tray && old.notify_on_failure);
         std::fs::write(&path, "{ broken").unwrap();
         assert!(load(&path).is_err());
+    }
+
+    #[test]
+    fn global_args_skip_invalid_values() {
+        let s = Settings { transfers: 4, bwlimit: " 2M ".into(), ..Default::default() };
+        assert_eq!(global_args(&s), vec!["--transfers=4", "--bwlimit=2M"]);
+        let bad = Settings { transfers: 100, bwlimit: "fast".into(), ..Default::default() };
+        assert!(global_args(&bad).is_empty());
     }
 
     #[test]
