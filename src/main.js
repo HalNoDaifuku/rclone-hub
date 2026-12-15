@@ -1054,6 +1054,7 @@ function createJobCard(id, title, watch, container = $("job-list")) {
   closeBtn.addEventListener("click", () => {
     card.remove();
     jobs.delete(id);
+    updateClearButtons();
   });
   jobs.set(id, job);
   return job;
@@ -1076,6 +1077,19 @@ function jobFor(id, kind = "sync") {
   return createJobCard(id, "", false, container);
 }
 
+// 終わったカードをまとめて消すボタン(消せるカードがあるときだけ表示)
+function updateClearButtons() {
+  for (const [btnId, listId] of [["btn-clear-transfers", "transfer-list"], ["btn-clear-jobs", "job-list"]]) {
+    $(btnId).hidden = !$(listId).querySelector(".job-close:not([hidden])");
+  }
+}
+for (const [btnId, listId] of [["btn-clear-transfers", "transfer-list"], ["btn-clear-jobs", "job-list"]]) {
+  $(btnId).addEventListener("click", () => {
+    $(listId).querySelectorAll(".job-close:not([hidden])").forEach((b) => b.click());
+    updateClearButtons();
+  });
+}
+
 listen("sync-progress", ({ payload }) => {
   const job = jobFor(payload.id, payload.job);
   if (payload.kind === "stats") {
@@ -1094,6 +1108,7 @@ listen("sync-state", ({ payload }) => {
   if (!ACTIVE_STATES.includes(payload.state)) {
     addLog(job, `--- ${STATE_LABEL[payload.state] ?? payload.state} ---`);
   }
+  updateClearButtons();
 });
 
 $("btn-sync").addEventListener("click", async () => {
