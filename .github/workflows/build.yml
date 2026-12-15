@@ -263,6 +263,14 @@ jobs:
           mkdir -p "$dir"
           cp librclone.so "$dir/"
 
+      # デバッグ署名の鍵をキャッシュして、毎回同じ鍵で署名する。
+      # (鍵が変わるとAndroidは「上書きインストール」できず、アンインストールが必要になるため)
+      - name: Reuse the debug signing key
+        uses: actions/cache@v6
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
       # デバッグ署名のAPKを作る(自分の端末に直接インストールする用途)
       - name: Build APK
         run: npx tauri android build --apk --debug --target ${{ matrix.tauri }}
