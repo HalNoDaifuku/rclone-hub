@@ -75,9 +75,9 @@ jobs:
           # timeout は分。超えたらジョブは強制終了されます。
           if pick "$LIN"; then add '{"name":"linux","os":"ubuntu-22.04","bundles":"deb,appimage","timeout":15}'; fi
           if pick "$WIN"; then add '{"name":"windows","os":"windows-latest","bundles":"nsis","timeout":20}'; fi
-          if pick "$MAC"; then add '{"name":"macos","os":"macos-latest","bundles":"dmg","timeout":15}'; fi
+          if pick "$MAC"; then add '{"name":"macos","os":"macos-latest","bundles":"dmg","timeout":30}'; fi
           # Intel Mac(macOSのチェックボックスで一緒に動く)
-          if pick "$MAC"; then add '{"name":"macos-intel","os":"macos-15-intel","bundles":"dmg","timeout":20}'; fi
+          if pick "$MAC"; then add '{"name":"macos-intel","os":"macos-15-intel","bundles":"dmg","timeout":40}'; fi
           echo "matrix=$m" >> "$GITHUB_OUTPUT"
           if [ "$m" = '[]' ]; then echo "any=false" >> "$GITHUB_OUTPUT"; else echo "any=true" >> "$GITHUB_OUTPUT"; fi
           if pick "$AND"; then echo "android=true" >> "$GITHUB_OUTPUT"; else echo "android=false" >> "$GITHUB_OUTPUT"; fi
