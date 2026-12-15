@@ -290,3 +290,5 @@ tr.previewable { cursor: pointer; }
 #search-list { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow: auto; }
 #search-list li { padding: 6px 8px; cursor: pointer; border-radius: 6px; word-break: break-all; font-size: 13px; }
 #search-list li:hover { background: rgba(59,130,246,.12); }
+
+.badge.last-run[data-result="failed"] { background: #d9534f; color: #fff; }

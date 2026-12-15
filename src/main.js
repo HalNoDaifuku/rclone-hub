@@ -1141,8 +1141,32 @@ async function loadProfiles() {
     profiles = [];
     $("sync-msg").textContent = `${e}`;
   }
+  await refreshLastRuns();
   renderProfiles();
 }
+
+// 各プロファイルの「最後の実行結果」(履歴から、同じ 同期元 → 同期先 の最新のもの)
+let lastRuns = new Map();
+async function refreshLastRuns() {
+  lastRuns = new Map();
+  try {
+    const hist = await invoke("list_history");
+    for (const e of hist ?? []) {
+      if (e.kind === "sync" && !lastRuns.has(e.title)) lastRuns.set(e.title, e);
+    }
+  } catch {
+    // 履歴が読めなくても一覧は表示する
+  }
+}
+// 実行が終わるたびに更新
+listen("sync-state", (ev) => {
+  if (["done", "idle", "failed", "idle-error", "stopped"].includes(ev.payload?.state)) {
+    setTimeout(async () => {
+      await refreshLastRuns();
+      renderProfiles();
+    }, 400);
+  }
+});
 
 async function startProfile(p) {
   if (isProfileActive(p.id)) return;
@@ -1236,6 +1260,15 @@ function renderProfiles() {
     paths.textContent = `${p.source} → ${p.dest}`;
     const badges = document.createElement("div");
     badges.className = "profile-badges";
+    const last = lastRuns.get(`${p.source} → ${p.dest}`);
+    if (last) {
+      const b = document.createElement("span");
+      b.className = "badge last-run";
+      b.dataset.result = last.result;
+      b.textContent = `前回: ${RESULT_LABEL[last.result] ?? last.result} ${new Date(last.ts_ms).toLocaleString("ja-JP")}`;
+      if (last.errors?.length) b.title = last.errors.join("\n");
+      badges.appendChild(b);
+    }
     for (const [on, label] of [
       [p.watch, "変更検知"],
       [p.autostart, "起動時に自動開始"],
