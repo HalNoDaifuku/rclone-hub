@@ -117,8 +117,17 @@ jobs:
       - name: Install frontend tooling
         run: npm install
 
+      # macOSのdmg作成(bundle_dmg.sh)は、ごくまれに一時的な理由で失敗するので、その場合だけやり直す
       - name: Build
-        run: npx tauri build --bundles "${{ matrix.bundles }}"
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if npx tauri build --bundles "${{ matrix.bundles }}"; then exit 0; fi
+            if [ "${{ matrix.bundles }}" != "dmg" ] || [ "$attempt" = 3 ]; then exit 1; fi
+            echo "::warning::dmgの作成に失敗したのでやり直します($attempt/3)"
+            for d in $(hdiutil info | grep -o '/dev/disk[0-9]*' | sort -u); do hdiutil detach "$d" -force || true; done
+            rm -rf src-tauri/target/release/bundle/macos src-tauri/target/release/bundle/dmg
+          done
 
       # 同期ジョブ(同時実行・変更検知・停止)を本物のrcloneで検証する
       - name: Install rclone (for tests)
