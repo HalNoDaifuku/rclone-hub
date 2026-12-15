@@ -292,3 +292,8 @@ tr.previewable { cursor: pointer; }
 #search-list li:hover { background: rgba(59,130,246,.12); }
 
 .badge.last-run[data-result="failed"] { background: #d9534f; color: #fff; }
+
+img.thumb { width: 28px; height: 28px; object-fit: cover; border-radius: 4px; margin-right: 8px; vertical-align: middle; background: rgba(128,128,128,.15); }
+img.thumb:not(.loaded) { visibility: hidden; }
+#btn-thumbs.active { background: rgba(59,130,246,.2); }
+.name-cell:has(img.thumb.loaded) > i { display: none; }

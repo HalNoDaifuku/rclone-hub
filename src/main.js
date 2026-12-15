@@ -344,6 +344,15 @@ function renderList() {
     const label = document.createElement("span");
     label.textContent = f.Name;
     name.append(fileIcon(f), label);
+    if (thumbsOn() && !f.IsDir && previewKind(f.Name) === "image" && f.Size >= 0 && f.Size <= THUMB_MAX_BYTES) {
+      const img = document.createElement("img");
+      img.className = "thumb";
+      img.alt = "";
+      img.loading = "lazy";
+      img._thumbSrc = { remote, full, name: f.Name };
+      name.prepend(img);
+      thumbObserver.observe(img);
+    }
 
     const kind = cell(f.IsDir ? "フォルダ" : "ファイル");
     kind.classList.add("col-kind");
@@ -1751,3 +1760,81 @@ $("search-go").addEventListener("click", runSearch);
 $("search-q").addEventListener("keydown", (ev) => {
   if (ev.key === "Enter") runSearch();
 });
+
+
+// --- サムネイル(画像ファイルの小さなプレビューを名前の横に表示) ---
+const THUMB_MAX_BYTES = 2 * 1024 * 1024;
+const thumbCache = new Map(); // "remote:path" -> blob URL(古いものから捨てる)
+let thumbActive = 0;
+const thumbQueue = [];
+
+function thumbsOn() {
+  try {
+    return localStorage.getItem("thumbs") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function pumpThumbs() {
+  while (thumbActive < 3 && thumbQueue.length) {
+    const img = thumbQueue.shift();
+    if (!img.isConnected) continue;
+    const { remote, full, name } = img._thumbSrc;
+    const key = `${remote}:${full}`;
+    if (thumbCache.has(key)) {
+      img.src = thumbCache.get(key);
+      img.classList.add("loaded");
+      continue;
+    }
+    thumbActive++;
+    invoke("read_file", { remote, path: full })
+      .then((b64) => {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const ext = (name.split(".").pop() ?? "").toLowerCase();
+        const url = URL.createObjectURL(new Blob([bytes], { type: IMAGE_EXT[ext] }));
+        thumbCache.set(key, url);
+        if (thumbCache.size > 200) {
+          const oldest = thumbCache.keys().next().value;
+          URL.revokeObjectURL(thumbCache.get(oldest));
+          thumbCache.delete(oldest);
+        }
+        if (img.isConnected) {
+          img.src = url;
+          img.classList.add("loaded");
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        thumbActive--;
+        pumpThumbs();
+      });
+  }
+}
+
+// 画面に見えたものだけ読み込む
+const thumbObserver = new IntersectionObserver(
+  (entries) => {
+    for (const e of entries) {
+      if (e.isIntersecting) {
+        thumbObserver.unobserve(e.target);
+        thumbQueue.push(e.target);
+      }
+    }
+    pumpThumbs();
+  },
+  { rootMargin: "100px" },
+);
+
+$("btn-thumbs").addEventListener("click", () => {
+  try {
+    localStorage.setItem("thumbs", thumbsOn() ? "0" : "1");
+  } catch {
+    // 保存できなくても、この回の表示だけ切り替わる
+  }
+  $("btn-thumbs").classList.toggle("active", thumbsOn());
+  renderList();
+});
+$("btn-thumbs").classList.toggle("active", thumbsOn());
