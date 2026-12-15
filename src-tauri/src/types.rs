@@ -135,6 +135,44 @@ pub fn search_hit(line: &str, query_lower: &str) -> bool {
     !name.is_empty() && name.to_lowercase().contains(query_lower)
 }
 
+/// ドライランで「実際にはしなかった操作」の集計
+#[derive(Debug, Default, PartialEq)]
+pub struct DryRunSummary {
+    pub copy: u32,
+    pub delete: u32,
+    pub other: u32,
+}
+
+impl DryRunSummary {
+    /// rclone のログ1行(msg部分)を数える。ドライランの行でなければ無視する。
+    pub fn note(&mut self, msg: &str) {
+        if !msg.contains("as --dry-run is set") {
+            return;
+        }
+        let Some(pos) = msg.find("Skipped ") else { return };
+        let action = msg[pos + 8..].split_whitespace().next().unwrap_or("");
+        match action {
+            "copy" | "update" if !msg.contains("modification time") => self.copy += 1,
+            "delete" | "remove" => self.delete += 1,
+            _ => self.other += 1,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.copy == 0 && self.delete == 0 && self.other == 0
+    }
+
+    pub fn render(&self) -> String {
+        if self.is_empty() {
+            return "[summary] ドライラン結果: 変更はありません".to_string();
+        }
+        format!(
+            "[summary] ドライラン結果: 追加・更新 {} 件 / 削除 {} 件 / その他 {} 件(実際には何も変更していません)",
+            self.copy, self.delete, self.other
+        )
+    }
+}
+
 /// フォルダの合計サイズ
 #[derive(Debug, Serialize, PartialEq, Default)]
 pub struct SizeInfo {
@@ -226,6 +264,21 @@ mod tests {
         // 名前の前に似た名前があっても誤判定しない(x/dir2 は x/dir の中ではない)
         assert_eq!(plan_paste("a", "x/dir", "a", "x/dir2", true, false).unwrap(), "dir");
         assert!(plan_paste("a", "/", "a", "x", true, false).is_err());
+    }
+
+    #[test]
+    fn dry_run_summary_counts_actions() {
+        let mut d = DryRunSummary::default();
+        assert!(d.is_empty());
+        d.note("a.txt: Skipped copy as --dry-run is set (size 5)");
+        d.note("b.txt: Skipped copy as --dry-run is set (size 7)");
+        d.note("old.txt: Skipped delete as --dry-run is set");
+        d.note("dir: Skipped make directory as --dry-run is set");
+        d.note("c.txt: Skipped set modification time as --dry-run is set");
+        d.note("普通のログ");
+        assert_eq!(d, DryRunSummary { copy: 2, delete: 1, other: 2 });
+        assert!(d.render().contains("追加・更新 2 件 / 削除 1 件"));
+        assert!(DryRunSummary::default().render().contains("変更はありません"));
     }
 
     #[test]

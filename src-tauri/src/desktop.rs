@@ -1,7 +1,7 @@
 //! デスクトップ版: rclone の実行ファイルをサブプロセスとして都度呼び出す。
 
 use crate::types::{
-    about_from_json, plan_paste, remotes_from_dump, size_from_json, About, RcloneFile, RemoteInfo, SizeInfo, SyncOptions, search_hit,
+    about_from_json, plan_paste, remotes_from_dump, size_from_json, About, RcloneFile, RemoteInfo, SizeInfo, SyncOptions, search_hit, DryRunSummary,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -400,11 +400,16 @@ fn run_rclone_once(
     let reader = stderr.map(|stderr| {
         let app = app.clone();
         std::thread::spawn(move || {
+            let mut dry = DryRunSummary::default();
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 if let Some((kind, text)) = format_log_line(&line) {
+                    if kind == "log" {
+                        dry.note(&text);
+                    }
                     emit_line(&app, id, kind, text);
                 }
             }
+            dry
         })
     });
 
@@ -428,7 +433,11 @@ fn run_rclone_once(
     };
     *cur.lock().unwrap() = None;
     if let Some(r) = reader {
-        let _ = r.join();
+        if let Ok(dry) = r.join() {
+            if args.contains(&"--dry-run") && ok {
+                emit_line(app, id, "log", dry.render());
+            }
+        }
     }
     ok && !stop.load(Ordering::SeqCst)
 }
@@ -1163,6 +1172,7 @@ mod tests {
 
         // ドライラン: 何も変わらない
         run(SyncOptions { dry_run: true, ..Default::default() });
+        assert!(log.lock().unwrap().iter().any(|(_, v)| v["line"].as_str().map(|l| l.contains("ドライラン結果") && l.contains("削除 1 件")).unwrap_or(false)));
         assert!(!dst.join("keep.txt").exists());
         assert!(dst.join("old.txt").exists());
 
