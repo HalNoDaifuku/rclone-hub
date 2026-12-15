@@ -216,6 +216,12 @@
             <input id="set-login" type="checkbox" />
             パソコンにログインしたときに rclonehub を自動で起動する(トレイに隠れて始まります)
           </label>
+          <div class="row sync-opts">
+            <label>同時に転送するファイル数
+              <input id="set-transfers" type="number" min="0" max="64" step="1" value="0" style="width:80px" />
+              (0 = 標準の4。増やすと小さなファイルが速くなります)
+            </label>
+          </div>
           <label class="row watch-opt">
             <input id="set-notify" type="checkbox" />
             同期や転送が失敗したときにデスクトップ通知を出す

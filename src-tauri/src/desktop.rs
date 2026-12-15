@@ -383,6 +383,7 @@ fn run_rclone_once(
 ) -> bool {
     let spawned = rclone_cmd()
         .args(args)
+        .args(crate::settings::transfers_arg(crate::settings::current().transfers))
         .args(["--use-json-log", "--stats", "1s", "-v"])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

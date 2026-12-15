@@ -1483,6 +1483,7 @@ async function loadRcloneSettings() {
   $("rclone-path").value = st.rclone_path ?? "";
   $("set-tray").checked = st.close_to_tray ?? true;
   $("set-notify").checked = st.notify_on_failure ?? true;
+  $("set-transfers").value = st.transfers ?? 0;
 }
 
 invoke("get_launch_at_login").then((v) => ($("set-login").checked = v)).catch(() => {});
@@ -1492,6 +1493,17 @@ $("set-login").addEventListener("change", async () => {
   } catch (e) {
     $("set-login").checked = !$("set-login").checked;
     $("rclone-msg").textContent = `設定できません: ${e}`;
+  }
+});
+
+$("set-transfers").addEventListener("change", async () => {
+  const n = Math.min(64, Math.max(0, Math.round(Number($("set-transfers").value) || 0)));
+  $("set-transfers").value = n;
+  try {
+    const cur = await invoke("get_settings");
+    await invoke("save_settings", { settings: { ...cur, transfers: n } });
+  } catch (e) {
+    $("rclone-msg").textContent = `保存できません: ${e}`;
   }
 });
 

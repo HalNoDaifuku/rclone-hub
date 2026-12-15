@@ -14,11 +14,13 @@ pub struct Settings {
     pub close_to_tray: bool,
     /// 同期や転送が失敗したときにデスクトップ通知を出す
     pub notify_on_failure: bool,
+    /// 同時にいくつのファイルを転送するか(0 = rcloneの既定の4)
+    pub transfers: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { rclone_path: String::new(), close_to_tray: true, notify_on_failure: true }
+        Settings { rclone_path: String::new(), close_to_tray: true, notify_on_failure: true, transfers: 0 }
     }
 }
 
@@ -65,6 +67,11 @@ pub fn find_in_dirs(name: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// 同時転送数の引数。範囲外の値は無視して既定に任せる。
+pub fn transfers_arg(n: u32) -> Option<String> {
+    (1..=64).contains(&n).then(|| format!("--transfers={n}"))
 }
 
 /// 実際に起動するときのコマンド名(設定 > 探して見つかった場所 > "rclone")
@@ -151,7 +158,7 @@ mod tests {
         let d = tmpdir("rt");
         let path = d.join("settings.json");
         assert_eq!(load(&path).unwrap(), Settings::default());
-        let s = Settings { rclone_path: "/opt/x/rclone".into(), close_to_tray: false, notify_on_failure: false };
+        let s = Settings { rclone_path: "/opt/x/rclone".into(), close_to_tray: false, notify_on_failure: false, transfers: 8 };
         save_to(&path, &s).unwrap();
         assert_eq!(load(&path).unwrap(), s);
         // 将来の項目が増えても古いファイルを読める / 知らない項目があっても読める
@@ -164,5 +171,12 @@ mod tests {
         assert!(old.close_to_tray && old.notify_on_failure);
         std::fs::write(&path, "{ broken").unwrap();
         assert!(load(&path).is_err());
+    }
+
+    #[test]
+    fn transfers_arg_only_for_valid_values() {
+        assert_eq!(transfers_arg(0), None);
+        assert_eq!(transfers_arg(65), None);
+        assert_eq!(transfers_arg(8).as_deref(), Some("--transfers=8"));
     }
 }
