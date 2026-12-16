@@ -215,6 +215,17 @@
           </select>
         </div>
 
+        <h2>キャッシュ</h2>
+        <label class="row watch-opt">
+          <input id="set-listcache" type="checkbox" />
+          フォルダの一覧を保存して、次に開くときすぐ表示する(裏で最新を確認して差し替えます)
+        </label>
+        <div class="row">
+          <button id="btn-clear-cache" class="secondary"><i class="icon-trash-2"></i> キャッシュを消去</button>
+          <span id="cache-info" class="note"></span>
+        </div>
+        <p class="note">アプリを閉じるとフォルダ一覧のキャッシュは消えます。サムネイルの画像も同じく消去されます。マウントのキャッシュ方式は、マウント画面で選べます。</p>
+
         <div class="desktop-only">
           <h2>常駐と通知</h2>
           <label class="row watch-opt">

@@ -445,31 +445,70 @@ $("bulk-download").addEventListener("click", async () => {
 });
 
 let listSeq = 0; // 古い一覧取得の結果が新しい結果を上書きしないようにする
-async function listCurrent() {
+// --- 一覧のキャッシュ ---
+// 一度開いたフォルダは、次に開くとき前回の一覧をすぐ表示し、裏で最新を取り直して差し替える。
+const LIST_CACHE_MAX = 100;
+const listCache = new Map(); // "remote:path" -> { files, at }
+
+function listCacheOn() {
+  try {
+    return localStorage.getItem("listcache") !== "0";
+  } catch {
+    return true;
+  }
+}
+function listCachePut(key, files) {
+  listCache.delete(key);
+  listCache.set(key, { files, at: Date.now() });
+  if (listCache.size > LIST_CACHE_MAX) listCache.delete(listCache.keys().next().value);
+}
+function sameFiles(a, b) {
+  return a.length === b.length && a.every((f, i) => f.Name === b[i].Name && f.Size === b[i].Size && f.ModTime === b[i].ModTime && f.IsDir === b[i].IsDir);
+}
+
+/** forceFresh: ファイル操作の直後など、キャッシュを使わず必ず最新を取る */
+async function listCurrent(forceFresh = false) {
   const seq = ++listSeq;
   const remote = $("remote-select").value;
   const path = $("path-input").value;
   const tbody = $("file-list");
+  const key = `${remote}:${path}`;
   renderBreadcrumb(remote, path);
   selected.clear();
   updateBulkBar();
-  tbody.replaceChildren(messageRow("読み込み中..."));
   if (!remote) {
     tbody.replaceChildren(messageRow("リモートがありません。rclone の設定を確認してください。"));
     return;
   }
+  if (forceFresh === true) listCache.delete(key);
+  const cached = listCacheOn() && forceFresh !== true ? listCache.get(key) : null;
+  if (cached) {
+    listing = { remote, path, files: cached.files };
+    renderList();
+    browseMsg(`保存済みの一覧を表示中(${Math.max(1, Math.round((Date.now() - cached.at) / 1000))}秒前)。最新を確認しています...`);
+  } else {
+    tbody.replaceChildren(messageRow("読み込み中..."));
+  }
   try {
     const files = await invoke("list_path", { remote, path });
     if (seq !== listSeq) return;
-    listing = { remote, path, files };
-    renderList();
+    listCachePut(key, files);
+    if (!cached || !sameFiles(cached.files, files)) {
+      listing = { remote, path, files };
+      renderList();
+    }
+    if (cached) browseMsg("");
   } catch (e) {
     if (seq !== listSeq) return;
-    tbody.replaceChildren(messageRow(`エラー: ${e}`));
+    if (cached) {
+      browseMsg(`最新を取得できませんでした(保存済みの一覧を表示中): ${e}`);
+    } else {
+      tbody.replaceChildren(messageRow(`エラー: ${e}`));
+    }
   }
 }
 
-$("btn-list").addEventListener("click", listCurrent);
+$("btn-list").addEventListener("click", () => listCurrent(true));
 $("btn-back").addEventListener("click", closeRemote);
 $("btn-up").addEventListener("click", () => {
   $("path-input").value = parentPath($("path-input").value);
@@ -513,7 +552,8 @@ async function runOp(label, fn) {
   try {
     const done = await fn();
     browseMsg(done ? `${label}: ${done}` : `${label}しました`);
-    await listCurrent();
+    listCache.clear(); // 変更したので保存済みの一覧は古くなる
+    await listCurrent(true);
   } catch (e) {
     browseMsg(`${label}に失敗しました: ${e}`);
   }
@@ -1162,7 +1202,10 @@ listen("sync-state", ({ payload }) => {
   lastJobState.set(payload.id, payload.state);
   onProfileJobState(payload.id, payload.state);
   // アップロード/ダウンロードが終わったら、一覧を最新にする
-  if (payload.job === "transfer" && payload.state === "done" && !$("browser-panel").hidden) listCurrent();
+  if (payload.job === "transfer" && payload.state === "done" && !$("browser-panel").hidden) {
+    listCache.clear();
+    listCurrent(true);
+  }
   if (!ACTIVE_STATES.includes(payload.state)) {
     addLog(job, `--- ${STATE_LABEL[payload.state] ?? payload.state} ---`);
   }
@@ -1571,6 +1614,29 @@ $("btn-save-bwlimit").addEventListener("click", async () => {
     $("rclone-msg").textContent = `保存できません: ${e}`;
   }
 });
+
+// 一覧のキャッシュ(設定)
+function updateCacheInfo() {
+  $("cache-info").textContent = `保存中の一覧: ${listCache.size} フォルダ分`;
+}
+$("set-listcache").checked = listCacheOn();
+$("set-listcache").addEventListener("change", () => {
+  try {
+    localStorage.setItem("listcache", $("set-listcache").checked ? "1" : "0");
+  } catch {
+    // 保存できなくても、この回だけは反映される
+  }
+  if (!$("set-listcache").checked) listCache.clear();
+  updateCacheInfo();
+});
+$("btn-clear-cache").addEventListener("click", () => {
+  listCache.clear();
+  for (const url of thumbCache.values()) URL.revokeObjectURL(url);
+  thumbCache.clear();
+  updateCacheInfo();
+  $("cache-info").textContent += "(消去しました)";
+});
+document.querySelector('[data-view="settings"]')?.addEventListener("click", updateCacheInfo);
 
 for (const [id, key] of [["set-tray", "close_to_tray"], ["set-notify", "notify_on_failure"]]) {
   $(id).addEventListener("change", async () => {
