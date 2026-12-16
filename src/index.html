@@ -96,10 +96,18 @@
       <!-- 同期画面 -->
       <section id="view-sync" class="view desktop-only">
         <h1>同期(Sync)</h1>
-        <p class="note">同期先は同期元と同じ内容になります(同期先にだけあるファイルは削除されます)。</p>
+        <p class="note">方式が「同期」のとき、同期先は同期元と同じ内容になります(同期先にだけあるファイルは削除されます)。削除したくないときは「コピー」を選んでください。</p>
 
         <h2>保存した同期</h2>
         <div id="profile-list" class="profile-list"></div>
+        <div class="row">
+          <button id="btn-profiles-export" class="secondary"><i class="icon-clipboard-copy"></i> 書き出す(コピー)</button>
+          <button id="btn-profiles-import" class="secondary"><i class="icon-download"></i> 取り込む…</button>
+        </div>
+        <div id="profiles-import-box" class="row" hidden>
+          <textarea id="profiles-import-text" rows="4" placeholder="書き出した内容をここに貼り付けてください"></textarea>
+          <button id="btn-profiles-import-go">取り込む</button>
+        </div>
 
         <h2 id="form-title">新しい同期</h2>
         <div class="row">

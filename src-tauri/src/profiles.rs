@@ -92,6 +92,46 @@ pub fn remove(list: &mut Vec<Profile>, id: &str) -> bool {
     list.len() != before
 }
 
+/// 一覧の中で idのものを delta だけ(負で上、正で下へ)動かす。端では止まる。動かせたら true。
+pub fn move_by(list: &mut [Profile], id: &str, delta: i32) -> bool {
+    let Some(i) = list.iter().position(|p| p.id == id) else { return false };
+    let j = (i as i64 + delta as i64).clamp(0, list.len() as i64 - 1) as usize;
+    if i == j {
+        return false;
+    }
+    let item = list[i].clone();
+    if i < j {
+        list[i..=j].rotate_left(1);
+    } else {
+        list[j..=i].rotate_right(1);
+    }
+    debug_assert_eq!(list[j].id, item.id);
+    true
+}
+
+/// 書き出したJSONを取り込む。idは付け直す(同じ内容でも別のプロファイルとして追加)。
+/// 変更検知は、このパソコンに同期元フォルダが無ければ切って取り込む。戻り値: (取り込んだ件数, 取り込めなかった理由)
+pub fn import_into(list: &mut Vec<Profile>, json: &str) -> Result<(usize, Vec<String>), String> {
+    let items: Vec<Profile> =
+        serde_json::from_str(json).map_err(|e| format!("読み込めません。書き出した内容を貼り付けてください({e})"))?;
+    let mut ok = 0;
+    let mut skipped = Vec::new();
+    for mut p in items {
+        p.id = String::new();
+        let label = p.name.clone();
+        let mut res = upsert(list, p.clone());
+        if res.is_err() && p.watch {
+            p.watch = false;
+            res = upsert(list, p);
+        }
+        match res {
+            Ok(_) => ok += 1,
+            Err(e) => skipped.push(format!("{label}: {e}")),
+        }
+    }
+    Ok((ok, skipped))
+}
+
 fn store_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join("profiles.json"))
 }
@@ -123,6 +163,29 @@ pub fn delete_profile(app: AppHandle, id: String) -> Result<(), String> {
         return Err("そのプロファイルは見つかりません".to_string());
     }
     save_all(&path, &list)
+}
+
+#[tauri::command(async)]
+pub fn move_profile(app: AppHandle, id: String, delta: i32) -> Result<(), String> {
+    let _g = WRITE_LOCK.lock().map_err(|_| "ロックに失敗しました".to_string())?;
+    let path = store_path(&app)?;
+    let mut list = load(&path)?;
+    if move_by(&mut list, &id, delta) {
+        save_all(&path, &list)?;
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn import_profiles(app: AppHandle, json: String) -> Result<(usize, Vec<String>), String> {
+    let _g = WRITE_LOCK.lock().map_err(|_| "ロックに失敗しました".to_string())?;
+    let path = store_path(&app)?;
+    let mut list = load(&path)?;
+    let result = import_into(&mut list, &json)?;
+    if result.0 > 0 {
+        save_all(&path, &list)?;
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -220,5 +283,40 @@ mod tests {
         bad.options.bwlimit = "fast".into();
         assert!(upsert(&mut list, bad).is_err());
         assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn move_by_reorders_and_stops_at_edges() {
+        let mut l = vec![p("a"), p("b"), p("c")];
+        for (i, x) in l.iter_mut().enumerate() {
+            x.id = format!("id{i}");
+        }
+        let names = |l: &[Profile]| l.iter().map(|x| x.name.clone()).collect::<Vec<_>>().join("");
+        assert!(move_by(&mut l, "id2", -1));
+        assert_eq!(names(&l), "acb");
+        assert!(move_by(&mut l, "id0", 5));
+        assert_eq!(names(&l), "cba");
+        assert!(!move_by(&mut l, "id0", 1)); // すでに末尾
+        assert!(!move_by(&mut l, "nope", 1));
+    }
+
+    #[test]
+    fn import_assigns_new_ids_and_reports_bad_entries() {
+        let mut list = vec![p("existing")];
+        list[0].id = "keep".into();
+        let json = r#"[
+            {"id":"keep","name":"A","source":"/nonexistent-x","dest":"r:a","watch":true},
+            {"name":"","source":"x","dest":"y"},
+            {"name":"B","source":"s","dest":"d","options":{"bwlimit":"2M"}}
+        ]"#;
+        let (ok, skipped) = import_into(&mut list, json).unwrap();
+        assert_eq!(ok, 2);
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(list.len(), 3);
+        assert_eq!(list[0].id, "keep"); // 既存は触らない
+        assert_ne!(list[1].id, "keep");
+        assert!(!list[1].watch); // 同期元が無いので変更検知は切れて取り込まれる
+        assert_eq!(list[2].options.bwlimit, "2M");
+        assert!(import_into(&mut list, "not json").is_err());
     }
 }

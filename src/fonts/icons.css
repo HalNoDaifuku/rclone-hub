@@ -6,6 +6,8 @@
 .icon-arrow-down::before { content: "\e042"; }
 .icon-arrow-left::before { content: "\e048"; }
 .icon-arrow-up::before { content: "\e04a"; }
+.icon-chevron-down::before { content: "\e06d"; }
+.icon-chevron-up::before { content: "\e070"; }
 .icon-clipboard-copy::before { content: "\e225"; }
 .icon-clipboard-paste::before { content: "\e3e8"; }
 .icon-cloud::before { content: "\e088"; }

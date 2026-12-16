@@ -153,6 +153,8 @@ pub fn run() {
             profiles::list_profiles,
             profiles::save_profile,
             profiles::delete_profile,
+            profiles::move_profile,
+            profiles::import_profiles,
             desktop::start_mount,
             desktop::stop_mount,
             desktop::list_mounts,

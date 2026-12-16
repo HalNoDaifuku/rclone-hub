@@ -1358,7 +1358,7 @@ function renderProfiles() {
     box.appendChild(empty);
     return;
   }
-  for (const p of profiles) {
+  for (const [i, p] of profiles.entries()) {
     const st = profileJob.get(p.id)?.state;
     const active = ACTIVE_STATES.includes(st);
     const row = document.createElement("div");
@@ -1424,10 +1424,71 @@ function renderProfiles() {
     del.title = "削除";
     del.addEventListener("click", () => deleteProfile(p));
 
-    row.append(main, state, run, edit, del);
+    const up = document.createElement("button");
+    up.className = "secondary";
+    up.append(iconEl("icon-chevron-up"));
+    up.title = "上へ";
+    up.disabled = i === 0;
+    up.addEventListener("click", () => moveProfile(p, -1));
+    const down = document.createElement("button");
+    down.className = "secondary";
+    down.append(iconEl("icon-chevron-down"));
+    down.title = "下へ";
+    down.disabled = i === profiles.length - 1;
+    down.addEventListener("click", () => moveProfile(p, 1));
+    const dup = document.createElement("button");
+    dup.className = "secondary";
+    dup.append(iconEl("icon-copy"));
+    dup.title = "複製";
+    dup.addEventListener("click", () => duplicateProfile(p));
+
+    row.append(main, state, run, edit, up, down, dup, del);
     box.appendChild(row);
   }
 }
+
+async function moveProfile(p, delta) {
+  try {
+    await invoke("move_profile", { id: p.id, delta });
+  } catch (e) {
+    $("sync-msg").textContent = `${e}`;
+  }
+  await loadProfiles();
+}
+
+async function duplicateProfile(p) {
+  try {
+    // 変更検知と自動開始は、複製では切っておく(同じ同期が2つ同時に動かないように)
+    await invoke("save_profile", { profile: { ...p, id: "", name: `${p.name} (コピー)`, autostart: false, watch: false } });
+    $("sync-msg").textContent = "複製しました(変更検知と自動開始はオフになっています)";
+  } catch (e) {
+    $("sync-msg").textContent = `${e}`;
+  }
+  await loadProfiles();
+}
+
+$("btn-profiles-export").addEventListener("click", async () => {
+  const text = JSON.stringify(profiles.map(({ id, ...rest }) => rest), null, 2);
+  await copyPath(text);
+  $("sync-msg").textContent = `${profiles.length} 件をクリップボードにコピーしました。別のパソコンで「取り込む」に貼り付けてください`;
+});
+$("btn-profiles-import").addEventListener("click", () => {
+  $("profiles-import-box").hidden = !$("profiles-import-box").hidden;
+});
+$("btn-profiles-import-go").addEventListener("click", async () => {
+  const msg = $("sync-msg");
+  try {
+    const [ok, skipped] = await invoke("import_profiles", { json: $("profiles-import-text").value });
+    msg.textContent = `${ok} 件を取り込みました${skipped.length ? `。取り込めなかったもの: ${skipped.join(" / ")}` : ""}`;
+    if (ok > 0) {
+      $("profiles-import-text").value = "";
+      $("profiles-import-box").hidden = true;
+    }
+  } catch (e) {
+    msg.textContent = `${e}`;
+  }
+  await loadProfiles();
+});
 
 $("btn-save-profile").addEventListener("click", async () => {
   const msg = $("sync-msg");
