@@ -34,6 +34,7 @@
       <div class="brand">rclonehub</div>
       <button class="nav-item active" data-view="browse"><span class="ico"><i class="icon-folder"></i></span><span>ブラウズ</span></button>
       <button class="nav-item desktop-only" data-view="sync"><span class="ico"><i class="icon-refresh-cw"></i></span><span>同期</span></button>
+      <button class="nav-item desktop-only" data-view="links"><span class="ico"><i class="icon-link"></i></span><span>共有リンク</span></button>
       <button class="nav-item desktop-only" data-view="history"><span class="ico"><i class="icon-history"></i></span><span>履歴</span></button>
       <button class="nav-item desktop-only" data-view="mount"><span class="ico"><i class="icon-hard-drive"></i></span><span>マウント</span></button>
       <button class="nav-item" data-view="settings"><span class="ico"><i class="icon-settings"></i></span><span>設定</span></button>
@@ -155,6 +156,14 @@
       </section>
 
       <!-- マウント画面(デスクトップのみ) -->
+      <section id="view-links" class="view desktop-only">
+        <h1>共有リンク</h1>
+        <p class="note">このアプリで作った共有リンクの一覧です(rclone には作成済みリンクを調べる機能がないため、作成時に控えを残しています。他の場所で作ったリンクは表示されません)。</p>
+        <div class="row"><button id="btn-links-refresh" class="secondary"><i class="icon-refresh-cw"></i> 更新</button></div>
+        <p id="links-msg" class="note"></p>
+        <div id="links-list" class="history-list"></div>
+      </section>
+
       <section id="view-history" class="view desktop-only">
         <h1>履歴</h1>
         <div class="row">

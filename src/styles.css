@@ -298,3 +298,4 @@ img.thumb:not(.loaded) { visibility: hidden; }
 #btn-thumbs.active { background: rgba(59,130,246,.2); }
 .name-cell:has(img.thumb.loaded) > i { display: none; }
 #link-dlg { width: min(560px, 94vw); } #link-url { flex: 1; }
+.link-url-box { width: 100%; margin: 6px 0; box-sizing: border-box; }

@@ -6,6 +6,8 @@ mod desktop;
 #[cfg(desktop)]
 mod history;
 #[cfg(desktop)]
+mod links;
+#[cfg(desktop)]
 mod profiles;
 #[cfg(desktop)]
 mod settings;
@@ -98,6 +100,7 @@ pub fn run() {
         .setup(|app| {
             settings::init(app.handle());
             history::init(app.handle());
+            links::init(app.handle());
             setup_tray(app);
             // ログイン時の自動起動(--minimized)は、トレイに隠れた状態で始める
             if std::env::args().any(|a| a == "--minimized") && TRAY_OK.load(std::sync::atomic::Ordering::SeqCst) {
@@ -140,6 +143,8 @@ pub fn run() {
             desktop::start_transfer,
             get_launch_at_login,
             set_launch_at_login,
+            links::list_links,
+            links::remove_link_record,
             history::list_history,
             history::clear_history,
             settings::get_settings,

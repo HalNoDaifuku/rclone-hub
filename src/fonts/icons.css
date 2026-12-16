@@ -31,6 +31,7 @@
 .icon-image::before { content: "\e0f6"; }
 .icon-layers::before { content: "\e529"; }
 .icon-link::before { content: "\e102"; }
+.icon-link-2-off::before { content: "\e104"; }
 .icon-lock-keyhole::before { content: "\e531"; }
 .icon-network::before { content: "\e125"; }
 .icon-pencil::before { content: "\e1f9"; }
@@ -46,6 +47,7 @@
 .icon-terminal::before { content: "\e181"; }
 .icon-trash-2::before { content: "\e18e"; }
 .icon-upload::before { content: "\e19e"; }
+.icon-x::before { content: "\e1b2"; }
 .si-backblaze::before { content: "\eb23"; }
 .si-backblaze { --brand: #E21E29; }
 .si-box::before { content: "\eb91"; }

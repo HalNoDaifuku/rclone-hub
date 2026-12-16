@@ -148,7 +148,13 @@ pub fn public_link(remote: String, path: String, options: Option<LinkOptions>) -
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if opts.unlink {
+        crate::links::forget(&remote, &path);
+    } else if !url.is_empty() {
+        crate::links::record(&remote, &path, &url, &opts.expire);
+    }
+    Ok(url)
 }
 
 /// フォルダの合計サイズ(ファイル数・バイト数)

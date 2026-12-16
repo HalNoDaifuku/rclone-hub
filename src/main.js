@@ -13,6 +13,7 @@ function showView(name) {
 }
 navItems.forEach((btn) => btn.addEventListener("click", () => showView(btn.dataset.view)));
 document.querySelector('[data-view="history"]')?.addEventListener("click", () => loadHistory());
+document.querySelector('[data-view="links"]')?.addEventListener("click", () => loadLinks());
 
 // --- リモートの種類ごとのアイコン ---
 // si-* は Simple Icons(各サービスのロゴ)、icon-* は Lucide(汎用アイコン)。
@@ -644,7 +645,7 @@ $("link-go").addEventListener("click", async () => {
       $("link-url").value = url;
       $("link-result").hidden = false;
       await copyPath(url);
-      msg.textContent = `作成してコピーしました${expire ? `(有効期限 ${expire})` : ""}`;
+      msg.textContent = `作成してコピーしました${expire ? `(有効期限 ${expire})` : ""}。「共有リンク」画面で一覧できます`;
     }
   } catch (e) {
     $("link-result").hidden = true;
@@ -1914,3 +1915,83 @@ $("btn-thumbs").addEventListener("click", () => {
   renderList();
 });
 $("btn-thumbs").classList.toggle("active", thumbsOn());
+
+
+// --- 共有リンクの一覧(デスクトップのみ) ---
+async function loadLinks() {
+  const box = $("links-list");
+  let list = [];
+  try {
+    list = await invoke("list_links");
+  } catch (e) {
+    box.textContent = `読み込めません: ${e}`;
+    return;
+  }
+  box.replaceChildren();
+  if (list.length === 0) {
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = "まだ共有リンクはありません。ファイルを右クリック →「共有リンクを作る…」で作れます。";
+    box.appendChild(p);
+    return;
+  }
+  const now = Date.now();
+  for (const r of list) {
+    const expired = r.expires_ms != null && r.expires_ms <= now;
+    const row = document.createElement("div");
+    row.className = "history-row";
+    row.dataset.result = expired ? "failed" : "ok";
+    const head = document.createElement("div");
+    head.className = "history-head";
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = expired ? "期限切れ" : r.expires_ms ? `期限 ${new Date(r.expires_ms).toLocaleString("ja-JP")}` : "期限なし";
+    const when = document.createElement("span");
+    when.className = "history-when";
+    when.textContent = `作成 ${new Date(r.created_ms).toLocaleString("ja-JP")}`;
+    head.append(badge, when);
+    const title = document.createElement("div");
+    title.className = "profile-paths";
+    title.textContent = `${r.remote}:${r.path}`;
+    const url = document.createElement("input");
+    url.type = "text";
+    url.readOnly = true;
+    url.value = r.url;
+    url.className = "link-url-box";
+    const actions = document.createElement("div");
+    actions.className = "row";
+    const copy = document.createElement("button");
+    copy.className = "secondary";
+    copy.append(iconEl("icon-clipboard-copy"), " コピー");
+    copy.addEventListener("click", async () => {
+      await copyPath(r.url);
+      $("links-msg").textContent = "コピーしました";
+    });
+    const unlink = document.createElement("button");
+    unlink.className = "secondary danger";
+    unlink.append(iconEl("icon-link-2-off"), " リンクを無効にする");
+    unlink.addEventListener("click", async () => {
+      const ok = await askDialog({ title: "リンクを無効にしますか?", message: `${r.remote}:${r.path}\nこのURLでは開けなくなります。`, okLabel: "無効にする" });
+      if (!ok) return;
+      try {
+        await invoke("public_link", { remote: r.remote, path: r.path, options: { expire: "", unlink: true } });
+        $("links-msg").textContent = "無効にしました";
+      } catch (e) {
+        $("links-msg").textContent = `無効にできませんでした: ${e}`;
+      }
+      loadLinks();
+    });
+    const forget = document.createElement("button");
+    forget.className = "secondary";
+    forget.append(iconEl("icon-x"), " 一覧から消す");
+    forget.title = "リンク自体は無効になりません";
+    forget.addEventListener("click", async () => {
+      await invoke("remove_link_record", { id: r.id });
+      loadLinks();
+    });
+    actions.append(copy, unlink, forget);
+    row.append(head, title, url, actions);
+    box.appendChild(row);
+  }
+}
+$("btn-links-refresh").addEventListener("click", loadLinks);

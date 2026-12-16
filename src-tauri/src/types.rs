@@ -205,6 +205,26 @@ pub fn valid_duration(s: &str) -> bool {
     true
 }
 
+/// 期間表記を秒にする(月=30日、年=365日。1秒未満は切り上げ)。不正なら None
+pub fn duration_secs(s: &str) -> Option<u64> {
+    if !valid_duration(s) {
+        return None;
+    }
+    let mut rest = s;
+    let mut total_ms: u64 = 0;
+    while !rest.is_empty() {
+        let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        let n: u64 = rest[..digits].parse().ok()?;
+        rest = &rest[digits..];
+        let (unit, ms) = [("ms", 1u64), ("s", 1000), ("m", 60_000), ("h", 3_600_000), ("d", 86_400_000), ("w", 604_800_000), ("M", 2_592_000_000), ("y", 31_536_000_000)]
+            .into_iter()
+            .find(|(u, _)| rest.starts_with(u))?;
+        rest = &rest[unit.len()..];
+        total_ms = total_ms.checked_add(n.checked_mul(ms)?)?;
+    }
+    Some(total_ms.div_ceil(1000))
+}
+
 impl LinkOptions {
     pub fn normalize(&mut self) -> Result<(), String> {
         self.expire = self.expire.trim().to_string();
@@ -354,6 +374,16 @@ mod tests {
         o.normalize().unwrap();
         assert_eq!(o.extra_args(), vec!["--unlink"]);
         assert!(LinkOptions::default().extra_args().is_empty());
+    }
+
+    #[test]
+    fn duration_secs_parses_units() {
+        assert_eq!(duration_secs("90s"), Some(90));
+        assert_eq!(duration_secs("1h30m"), Some(5400));
+        assert_eq!(duration_secs("7d"), Some(604_800));
+        assert_eq!(duration_secs("1500ms"), Some(2));
+        assert_eq!(duration_secs("soon"), None);
+        assert_eq!(duration_secs("99999999999999y"), None);
     }
 
     #[test]
