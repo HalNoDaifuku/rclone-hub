@@ -1,7 +1,7 @@
 //! デスクトップ版: rclone の実行ファイルをサブプロセスとして都度呼び出す。
 
 use crate::types::{
-    about_from_json, plan_paste, remotes_from_dump, size_from_json, About, RcloneFile, RemoteInfo, SizeInfo, SyncOptions, search_hit, DryRunSummary,
+    about_from_json, plan_paste, remotes_from_dump, size_from_json, About, RcloneFile, RemoteInfo, SizeInfo, SyncOptions, search_hit, DryRunSummary, LinkOptions,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -136,9 +136,13 @@ pub fn read_file(remote: String, path: String) -> Result<String, String> {
 
 /// 公開(共有)リンクを作る。対応していないリモートはエラーになる。
 #[tauri::command(async)]
-pub fn public_link(remote: String, path: String) -> Result<String, String> {
+pub fn public_link(remote: String, path: String, options: Option<LinkOptions>) -> Result<String, String> {
+    let mut opts = options.unwrap_or_default();
+    opts.normalize()?;
     let output = rclone_cmd()
-        .args(["link", &target(&remote, &path)])
+        .arg("link")
+        .args(opts.extra_args())
+        .arg(target(&remote, &path))
         .output()
         .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
     if !output.status.success() {
@@ -1149,7 +1153,11 @@ mod tests {
         let s = folder_size(":local".into(), root.to_string_lossy().to_string()).unwrap();
         assert_eq!((s.count, s.bytes), (2, 1024));
         // ローカルは共有リンクに対応していないので、エラーとして返る(落ちない)
-        assert!(public_link(":local".into(), root.join("a.bin").to_string_lossy().to_string()).is_err());
+        assert!(public_link(":local".into(), root.join("a.bin").to_string_lossy().to_string(), None).is_err());
+        // 不正な有効期限は、rcloneを呼ぶ前に断る
+        let bad = LinkOptions { expire: "soon".into(), unlink: false };
+        let e = public_link(":local".into(), "x".into(), Some(bad)).unwrap_err();
+        assert!(e.contains("有効期限"), "{e}");
     }
 
     #[test]

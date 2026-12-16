@@ -173,6 +173,61 @@ impl DryRunSummary {
     }
 }
 
+/// 共有リンクを作るときの設定
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct LinkOptions {
+    /// 有効期限(rcloneの時間表記。例: "1h" "7d" "1h30m")。空なら期限なし(サービスの既定)
+    #[serde(default)]
+    pub expire: String,
+    /// true なら、作る代わりに既存のリンクを無効にする
+    #[serde(default)]
+    pub unlink: bool,
+}
+
+/// "7d" "1h30m" のような期間表記か(数字+単位の並び)
+pub fn valid_duration(s: &str) -> bool {
+    let mut rest = s;
+    if rest.is_empty() {
+        return false;
+    }
+    while !rest.is_empty() {
+        let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        if digits == 0 || digits == rest.len() {
+            return false; // 数字がない、または単位がない
+        }
+        rest = &rest[digits..];
+        let unit = ["ms", "s", "m", "h", "d", "w", "M", "y"].iter().find(|u| rest.starts_with(**u));
+        match unit {
+            Some(u) => rest = &rest[u.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
+impl LinkOptions {
+    pub fn normalize(&mut self) -> Result<(), String> {
+        self.expire = self.expire.trim().to_string();
+        if self.unlink {
+            self.expire.clear();
+        } else if !self.expire.is_empty() && !valid_duration(&self.expire) {
+            return Err("有効期限は「1h」「7d」「1h30m」のように数字+単位(s/m/h/d/w/M/y)で入力してください".to_string());
+        }
+        Ok(())
+    }
+
+    /// `rclone link` の追加引数
+    pub fn extra_args(&self) -> Vec<String> {
+        let mut a = Vec::new();
+        if self.unlink {
+            a.push("--unlink".to_string());
+        } else if !self.expire.is_empty() {
+            a.push(format!("--expire={}", self.expire));
+        }
+        a
+    }
+}
+
 /// フォルダの合計サイズ
 #[derive(Debug, Serialize, PartialEq, Default)]
 pub struct SizeInfo {
@@ -279,6 +334,26 @@ mod tests {
         assert_eq!(d, DryRunSummary { copy: 2, delete: 1, other: 2 });
         assert!(d.render().contains("追加・更新 2 件 / 削除 1 件"));
         assert!(DryRunSummary::default().render().contains("変更はありません"));
+    }
+
+    #[test]
+    fn link_options_validate_and_build_args() {
+        for ok in ["1h", "7d", "1h30m", "90s", "2w", "500ms", "1y"] {
+            assert!(valid_duration(ok), "{ok}");
+        }
+        for bad in ["", "h", "7", "7x", "1h30", "-1h", "1 h", "1h m"] {
+            assert!(!valid_duration(bad), "{bad}");
+        }
+        let mut o = LinkOptions { expire: " 7d ".into(), unlink: false };
+        o.normalize().unwrap();
+        assert_eq!(o.extra_args(), vec!["--expire=7d"]);
+        let mut o = LinkOptions { expire: "bad".into(), unlink: false };
+        assert!(o.normalize().is_err());
+        // 無効化のときは期限を無視する
+        let mut o = LinkOptions { expire: "bad".into(), unlink: true };
+        o.normalize().unwrap();
+        assert_eq!(o.extra_args(), vec!["--unlink"]);
+        assert!(LinkOptions::default().extra_args().is_empty());
     }
 
     #[test]

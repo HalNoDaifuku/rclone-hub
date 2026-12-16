@@ -297,3 +297,4 @@ img.thumb { width: 28px; height: 28px; object-fit: cover; border-radius: 4px; ma
 img.thumb:not(.loaded) { visibility: hidden; }
 #btn-thumbs.active { background: rgba(59,130,246,.2); }
 .name-cell:has(img.thumb.loaded) > i { display: none; }
+#link-dlg { width: min(560px, 94vw); } #link-url { flex: 1; }

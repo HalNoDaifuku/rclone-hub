@@ -5,7 +5,7 @@
 //! iOS: Go の c-archive (librclone.a) を静的にリンクする(iOSは動的ロードが使えない)。
 
 use crate::types::{
-    about_from_json, plan_paste, remotes_from_dump, size_from_json, About, RcloneFile, RemoteInfo, SizeInfo,
+    about_from_json, plan_paste, remotes_from_dump, size_from_json, About, LinkOptions, RcloneFile, RemoteInfo, SizeInfo,
 };
 #[cfg(target_os = "android")]
 use libloading::{Library, Symbol};
@@ -180,11 +180,22 @@ pub fn import_config(app: AppHandle, text: String) -> Result<String, String> {
 
 /// 公開(共有)リンクを作る。対応していないリモートはエラーになる。
 #[tauri::command(async)]
-pub fn public_link(app: AppHandle, remote: String, path: String) -> Result<String, String> {
+pub fn public_link(app: AppHandle, remote: String, path: String, options: Option<LinkOptions>) -> Result<String, String> {
+    let mut opts = options.unwrap_or_default();
+    opts.normalize()?;
     let rclone = load(&app)?;
     let (dir, name) = split_path(&path);
-    let v = rclone.call("operations/publiclink", &json!({ "fs": fs_of(&remote, dir), "remote": name }))?;
+    let mut params = json!({ "fs": fs_of(&remote, dir), "remote": name });
+    if opts.unlink {
+        params["unlink"] = json!(true);
+    } else if !opts.expire.is_empty() {
+        params["expire"] = json!(opts.expire);
+    }
+    let v = rclone.call("operations/publiclink", &params)?;
     CONFIG_USED.store(true, Ordering::SeqCst);
+    if opts.unlink {
+        return Ok(String::new());
+    }
     v.get("url").and_then(|u| u.as_str()).map(String::from).ok_or_else(|| "リンクを取得できませんでした".to_string())
 }
 

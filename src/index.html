@@ -281,6 +281,38 @@
     </div>
   </dialog>
 
+  <dialog id="link-dlg">
+    <h2>共有リンク</h2>
+    <p id="link-target" class="note"></p>
+    <div class="row sync-opts">
+      <label>有効期限
+        <select id="link-expire">
+          <option value="">なし(サービスの既定)</option>
+          <option value="1h">1時間</option>
+          <option value="1d">1日</option>
+          <option value="7d">7日</option>
+          <option value="30d">30日</option>
+          <option value="custom">指定する…</option>
+        </select>
+      </label>
+      <input id="link-expire-custom" type="text" placeholder="例: 12h / 2w / 1h30m" size="16" hidden />
+    </div>
+    <label class="row watch-opt">
+      <input id="link-unlink" type="checkbox" />
+      リンクを新しく作る代わりに、既存のリンクを無効にする
+    </label>
+    <p class="note">有効期限や無効化に対応していないサービスもあります(その場合はエラーが表示されます)。パスワード付きなどのサービス固有の設定は、各サービスの画面で行ってください。</p>
+    <div id="link-result" class="row" hidden>
+      <input id="link-url" type="text" readonly />
+      <button id="link-copy" class="secondary"><i class="icon-clipboard-copy"></i> コピー</button>
+    </div>
+    <p id="link-msg" class="note"></p>
+    <div class="dlg-buttons">
+      <button id="link-go"><i class="icon-link"></i> 作成</button>
+      <button id="link-close" class="secondary">閉じる</button>
+    </div>
+  </dialog>
+
   <dialog id="search-dlg">
     <h2>検索</h2>
     <div class="row">

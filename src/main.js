@@ -595,16 +595,64 @@ async function pasteInto(dstDir) {
 }
 $("btn-paste").addEventListener("click", () => pasteInto($("path-input").value));
 
-async function shareLink(remote, full) {
-  browseMsg("共有リンクを作成中...");
-  try {
-    const url = await invoke("public_link", { remote, path: full });
-    await copyPath(url);
-    browseMsg(`共有リンクをコピーしました: ${url}`);
-  } catch (e) {
-    browseMsg(`共有リンクを作れませんでした(このサービスは非対応かもしれません): ${e}`);
-  }
+// 共有リンクの設定ダイアログ(有効期限・無効化)
+let linkTarget = null;
+function shareLink(remote, full) {
+  linkTarget = { remote, full };
+  $("link-target").textContent = `${remote}:${full}`;
+  $("link-expire").value = "";
+  $("link-expire-custom").value = "";
+  $("link-expire-custom").hidden = true;
+  $("link-unlink").checked = false;
+  $("link-result").hidden = true;
+  $("link-msg").textContent = "";
+  updateLinkForm();
+  $("link-dlg").showModal();
 }
+function updateLinkForm() {
+  const unlink = $("link-unlink").checked;
+  $("link-expire").disabled = unlink;
+  $("link-expire-custom").disabled = unlink;
+  $("link-expire-custom").hidden = $("link-expire").value !== "custom";
+  $("link-go").lastChild.textContent = unlink ? " 無効にする" : " 作成";
+}
+$("link-expire").addEventListener("change", updateLinkForm);
+$("link-unlink").addEventListener("change", updateLinkForm);
+$("link-close").addEventListener("click", () => $("link-dlg").close());
+$("link-copy").addEventListener("click", async () => {
+  await copyPath($("link-url").value);
+  $("link-msg").textContent = "コピーしました";
+});
+$("link-go").addEventListener("click", async () => {
+  if (!linkTarget) return;
+  const unlink = $("link-unlink").checked;
+  const sel = $("link-expire").value;
+  const expire = unlink ? "" : sel === "custom" ? $("link-expire-custom").value.trim() : sel;
+  const msg = $("link-msg");
+  msg.textContent = unlink ? "無効にしています..." : "作成中...";
+  $("link-go").disabled = true;
+  try {
+    const url = await invoke("public_link", {
+      remote: linkTarget.remote,
+      path: linkTarget.full,
+      options: { expire, unlink },
+    });
+    if (unlink) {
+      $("link-result").hidden = true;
+      msg.textContent = "リンクを無効にしました";
+    } else {
+      $("link-url").value = url;
+      $("link-result").hidden = false;
+      await copyPath(url);
+      msg.textContent = `作成してコピーしました${expire ? `(有効期限 ${expire})` : ""}`;
+    }
+  } catch (e) {
+    $("link-result").hidden = true;
+    msg.textContent = `できませんでした(このサービスは非対応かもしれません): ${e}`;
+  } finally {
+    $("link-go").disabled = false;
+  }
+});
 
 function formatSizeJa(n) {
   const u = ["B", "KB", "MB", "GB", "TB"];
@@ -647,7 +695,7 @@ function showMenu(x, y, entry) {
   items.push(["icon-scissors", "切り取り", () => setClip(remote, targetsFor(entry), true)]);
   if (clip && f.IsDir) items.push(["icon-clipboard-paste", "このフォルダに貼り付け", () => pasteInto(full)]);
   items.push(["icon-clipboard-copy", "パスをコピー", () => copyPath(`${remote}:${full}`)]);
-  if (!f.IsDir) items.push(["icon-link", "共有リンクをコピー", () => shareLink(remote, full)]);
+  items.push(["icon-link", "共有リンクを作る…", () => shareLink(remote, full)]);
   if (f.IsDir) items.push(["icon-ruler", "サイズを計算", () => showFolderSize(remote, full, f.Name)]);
   items.push(["icon-pencil", "名前変更", () => renameEntry(remote, full, f)]);
   items.push(["icon-trash-2", "削除", () => deleteEntry(remote, full, f), true]);
