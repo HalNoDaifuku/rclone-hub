@@ -7,6 +7,8 @@
 .icon-arrow-left::before { content: "\e048"; }
 .icon-arrow-up::before { content: "\e04a"; }
 .icon-chevron-down::before { content: "\e06d"; }
+.icon-chevron-left::before { content: "\e06e"; }
+.icon-chevron-right::before { content: "\e06f"; }
 .icon-chevron-up::before { content: "\e070"; }
 .icon-clipboard-copy::before { content: "\e225"; }
 .icon-clipboard-paste::before { content: "\e3e8"; }
@@ -32,6 +34,7 @@
 .icon-history::before { content: "\e1f5"; }
 .icon-image::before { content: "\e0f6"; }
 .icon-layers::before { content: "\e529"; }
+.icon-layout-grid::before { content: "\e0ff"; }
 .icon-link::before { content: "\e102"; }
 .icon-link-2-off::before { content: "\e104"; }
 .icon-lock-keyhole::before { content: "\e531"; }

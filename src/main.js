@@ -319,6 +319,14 @@ function renderList() {
   tbody.replaceChildren();
   updateSortIndicators();
   const files = sortedFiles();
+  const gal = galleryOn();
+  $("gallery").hidden = !gal;
+  $("table-wrap").hidden = gal;
+  $("btn-gallery").classList.toggle("active", gal);
+  if (gal) {
+    renderGallery(remote, path, files);
+    return;
+  }
   if (listing.files.length === 0) tbody.appendChild(messageRow("(空です)"));
   else if (files.length === 0) tbody.appendChild(messageRow("(該当するファイルがありません)"));
   for (const f of files) {
@@ -761,9 +769,9 @@ function showMenu(x, y, entry) {
   ctx.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 4))}px`;
 }
 
-const fileList = $("file-list");
+const fileList = $("file-area");
 fileList.addEventListener("contextmenu", (ev) => {
-  const tr = ev.target.closest("tr");
+  const tr = ev.target.closest("tr, .gcard");
   ev.preventDefault();
   showMenu(ev.clientX, ev.clientY, tr && tr._entry ? tr._entry : null);
 });
@@ -773,7 +781,7 @@ let pressTimer = null;
 let pressStart = null;
 let suppressClick = false;
 fileList.addEventListener("touchstart", (ev) => {
-  const tr = ev.target.closest("tr");
+  const tr = ev.target.closest("tr, .gcard");
   if (!tr || !tr._entry || ev.touches.length !== 1) return;
   const t = ev.touches[0];
   pressStart = { x: t.clientX, y: t.clientY };
@@ -1875,6 +1883,22 @@ $("preview-dlg").addEventListener("cancel", () => {
   previewUrl = "";
 });
 
+// いま開いている一覧の中で、前後のプレビューできるファイルへ移る(画像を順に見られる)
+function previewNeighbor(delta) {
+  const { remote, path } = listing;
+  const list = sortedFiles().filter((x) => !x.IsDir && previewKind(x.Name));
+  const i = list.findIndex((x) => x.Name === previewCurrent?.name);
+  const next = list[i + delta];
+  if (next) previewFile(remote, joinPath(path, next.Name), next);
+}
+let previewCurrent = null;
+$("preview-prev").addEventListener("click", () => previewNeighbor(-1));
+$("preview-next").addEventListener("click", () => previewNeighbor(1));
+$("preview-dlg").addEventListener("keydown", (ev) => {
+  if (ev.key === "ArrowLeft") previewNeighbor(-1);
+  else if (ev.key === "ArrowRight") previewNeighbor(1);
+});
+
 async function previewFile(remote, full, f) {
   const kind = previewKind(f.Name);
   if (!kind) return;
@@ -1888,6 +1912,8 @@ async function previewFile(remote, full, f) {
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const body = $("preview-body");
     body.replaceChildren();
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = "";
     if (kind === "image") {
       const ext = (f.Name.split(".").pop() ?? "").toLowerCase();
       previewUrl = URL.createObjectURL(new Blob([bytes], { type: IMAGE_EXT[ext] }));
@@ -1903,9 +1929,10 @@ async function previewFile(remote, full, f) {
       pre.textContent = text + (cut ? "\n…(長いので途中までです)" : "");
       body.appendChild(pre);
     }
+    previewCurrent = { name: f.Name };
     $("preview-title").textContent = f.Name;
     $("preview-download").onclick = () => downloadEntry(remote, full, f.Name, false);
-    $("preview-dlg").showModal();
+    if (!$("preview-dlg").open) $("preview-dlg").showModal();
   } catch (e) {
     browseMsg(`プレビューできません: ${e}`);
   }
@@ -2122,3 +2149,94 @@ async function loadLinks() {
   }
 }
 $("btn-links-refresh").addEventListener("click", loadLinks);
+
+
+// --- ギャラリー表示(写真・画像を大きなサムネイルで並べる) ---
+const GALLERY_THUMB_MAX = 8 * 1024 * 1024;
+
+function galleryOn() {
+  try {
+    return localStorage.getItem("gallery") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function renderGallery(remote, path, files) {
+  const box = $("gallery");
+  box.replaceChildren();
+  if (listing.files.length === 0) return void box.appendChild(messageDiv("(空です)"));
+  if (files.length === 0) return void box.appendChild(messageDiv("(該当するファイルがありません)"));
+  for (const f of files) {
+    const full = joinPath(path, f.Name);
+    const card = document.createElement("div");
+    card.className = "gcard";
+    card._entry = { remote, full, f };
+    card.title = `${remote}:${full}`;
+
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.className = "gcheck";
+    check.checked = selected.has(full);
+    check.addEventListener("click", (ev) => ev.stopPropagation());
+    check.addEventListener("change", () => {
+      if (check.checked) selected.add(full);
+      else selected.delete(full);
+      card.classList.toggle("selected", check.checked);
+      updateBulkBar();
+    });
+
+    const thumb = document.createElement("div");
+    thumb.className = "gthumb";
+    const isImage = !f.IsDir && previewKind(f.Name) === "image" && f.Size >= 0 && f.Size <= GALLERY_THUMB_MAX;
+    if (isImage) {
+      const img = document.createElement("img");
+      img.className = "thumb gimg";
+      img.alt = "";
+      img._thumbSrc = { remote, full, name: f.Name };
+      thumb.append(fileIcon(f), img); // 読み込めるまではアイコンを出しておく
+      thumbObserver.observe(img);
+    } else {
+      thumb.appendChild(fileIcon(f));
+    }
+    const label = document.createElement("div");
+    label.className = "glabel";
+    label.textContent = f.Name;
+    const sub = document.createElement("div");
+    sub.className = "gsub";
+    sub.textContent = f.IsDir ? "フォルダ" : formatSize(f.Size);
+    card.append(check, thumb, label, sub);
+    card.classList.toggle("selected", selected.has(full));
+    card.classList.toggle("is-dir", f.IsDir);
+
+    if (f.IsDir) {
+      card.addEventListener("click", () => {
+        $("path-input").value = full;
+        listCurrent();
+      });
+    } else if (previewKind(f.Name)) {
+      card.classList.add("previewable");
+      card.addEventListener("click", () => previewFile(remote, full, f));
+    }
+    box.appendChild(card);
+  }
+  updateBulkBar();
+}
+
+function messageDiv(text) {
+  const d = document.createElement("p");
+  d.className = "note";
+  d.textContent = text;
+  return d;
+}
+
+$("btn-gallery").addEventListener("click", () => {
+  try {
+    localStorage.setItem("gallery", galleryOn() ? "0" : "1");
+  } catch {
+    // 保存できなくても、この回の表示だけ切り替わる
+  }
+  if (listing.remote) renderList();
+  else $("btn-gallery").classList.toggle("active", galleryOn());
+});
+$("btn-gallery").classList.toggle("active", galleryOn());
