@@ -86,6 +86,21 @@ pub fn list_remotes_info() -> Result<Vec<RemoteInfo>, String> {
     Ok(remotes_from_dump(&dump))
 }
 
+/// ファイルの先頭 `bytes` バイトだけを base64 で返す(動画のサムネイル用)。最大16MB。
+#[tauri::command(async)]
+pub fn read_file_head(remote: String, path: String, bytes: usize) -> Result<String, String> {
+    use base64::Engine;
+    let n = bytes.clamp(1, 16 * 1024 * 1024);
+    let output = rclone_cmd()
+        .args(["cat", "--count", &n.to_string(), &target(&remote, &path)])
+        .output()
+        .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(base64::engine::general_purpose::STANDARD.encode(&output.stdout))
+}
+
 /// 指定フォルダの下を再帰的に探して、名前が一致したパスを返す(最大 `limit` 件で打ち切る)
 #[tauri::command(async)]
 pub fn search_files(remote: String, path: String, query: String, limit: Option<usize>) -> Result<Vec<String>, String> {
@@ -1259,6 +1274,10 @@ mod tests {
         let bytes = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
         assert_eq!(String::from_utf8(bytes).unwrap(), "こんにちは");
         assert!(read_file(":local".into(), root.join("missing").to_string_lossy().to_string()).is_err());
+        // 先頭だけ読む(「こんにちは」は1文字3バイトなので、6バイトで「こん」)
+        let head = read_file_head(":local".into(), root.join("a.txt").to_string_lossy().to_string(), 6).unwrap();
+        let head = base64::engine::general_purpose::STANDARD.decode(head).unwrap();
+        assert_eq!(String::from_utf8(head).unwrap(), "こん");
     }
 
     #[test]

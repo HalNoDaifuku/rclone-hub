@@ -1859,13 +1859,17 @@ $("btn-history-clear").addEventListener("click", async () => {
 // --- プレビュー(画像・テキスト) ---
 const IMAGE_EXT = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", svg: "image/svg+xml", avif: "image/avif" };
 const TEXT_EXT = new Set(["txt", "md", "log", "json", "yaml", "yml", "toml", "ini", "conf", "cfg", "csv", "tsv", "xml", "html", "css", "js", "ts", "py", "rs", "go", "java", "c", "h", "cpp", "sh", "bat", "ps1", "srt", "ass", "jsx"]);
+const VIDEO_EXT = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/mp4", webm: "video/webm", ogv: "video/ogg", mkv: "video/webm" };
 const PREVIEW_MAX_BYTES = 20 * 1024 * 1024;
+const VIDEO_PREVIEW_MAX_BYTES = 50 * 1024 * 1024;
+const VIDEO_HEAD_BYTES = 12 * 1024 * 1024; // サムネイル用に読む先頭部分
 const TEXT_MAX_CHARS = 200000;
 
 function previewKind(name) {
   const ext = (name.split(".").pop() ?? "").toLowerCase();
   if (name.indexOf(".") < 0) return "";
   if (IMAGE_EXT[ext]) return "image";
+  if (VIDEO_EXT[ext]) return "video";
   if (TEXT_EXT.has(ext)) return "text";
   return "";
 }
@@ -1902,7 +1906,8 @@ $("preview-dlg").addEventListener("keydown", (ev) => {
 async function previewFile(remote, full, f) {
   const kind = previewKind(f.Name);
   if (!kind) return;
-  if (f.Size > PREVIEW_MAX_BYTES) return browseMsg(`大きすぎるのでプレビューできません(${formatSize(f.Size)})。ダウンロードしてください`);
+  const maxBytes = kind === "video" ? VIDEO_PREVIEW_MAX_BYTES : PREVIEW_MAX_BYTES;
+  if (f.Size > maxBytes) return browseMsg(`大きすぎるのでプレビューできません(${formatSize(f.Size)})。ダウンロードしてください`);
   browseMsg(`「${f.Name}」を読み込み中...`);
   try {
     const b64 = await invoke("read_file", { remote, path: full });
@@ -1921,6 +1926,17 @@ async function previewFile(remote, full, f) {
       img.src = previewUrl;
       img.alt = f.Name;
       body.appendChild(img);
+    } else if (kind === "video") {
+      const ext = (f.Name.split(".").pop() ?? "").toLowerCase();
+      previewUrl = URL.createObjectURL(new Blob([bytes], { type: VIDEO_EXT[ext] }));
+      const v = document.createElement("video");
+      v.src = previewUrl;
+      v.controls = true;
+      v.autoplay = true;
+      v.style.maxWidth = "100%";
+      v.style.maxHeight = "66vh";
+      v.addEventListener("error", () => browseMsg("この動画は再生できません(形式が未対応かもしれません)。ダウンロードしてください"));
+      body.appendChild(v);
     } else {
       let text = new TextDecoder("utf-8").decode(bytes);
       const cut = text.length > TEXT_MAX_CHARS;
@@ -2011,7 +2027,7 @@ function pumpThumbs() {
   while (thumbActive < 3 && thumbQueue.length) {
     const img = thumbQueue.shift();
     if (!img.isConnected) continue;
-    const { remote, full, name } = img._thumbSrc;
+    const { remote, full, name, video, size } = img._thumbSrc;
     const key = `${remote}:${full}`;
     if (thumbCache.has(key)) {
       img.src = thumbCache.get(key);
@@ -2019,13 +2035,8 @@ function pumpThumbs() {
       continue;
     }
     thumbActive++;
-    invoke("read_file", { remote, path: full })
-      .then((b64) => {
-        const bin = atob(b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const ext = (name.split(".").pop() ?? "").toLowerCase();
-        const url = URL.createObjectURL(new Blob([bytes], { type: IMAGE_EXT[ext] }));
+    (video ? videoThumb(remote, full, name, size) : invoke("read_file", { remote, path: full }).then((b64) => imageBlobUrl(b64, name)))
+      .then((url) => {
         thumbCache.set(key, url);
         if (thumbCache.size > 200) {
           const oldest = thumbCache.keys().next().value;
@@ -2188,12 +2199,15 @@ function renderGallery(remote, path, files) {
 
     const thumb = document.createElement("div");
     thumb.className = "gthumb";
-    const isImage = !f.IsDir && previewKind(f.Name) === "image" && f.Size >= 0 && f.Size <= GALLERY_THUMB_MAX;
+    const kindOf = f.IsDir ? "" : previewKind(f.Name);
+    // 動画は、スマホでは先頭を部分的に読む方法がないので小さいものだけ
+    const videoOk = kindOf === "video" && (!isMobile() || f.Size <= VIDEO_HEAD_BYTES);
+    const isImage = (kindOf === "image" && f.Size >= 0 && f.Size <= GALLERY_THUMB_MAX) || videoOk;
     if (isImage) {
       const img = document.createElement("img");
       img.className = "thumb gimg";
       img.alt = "";
-      img._thumbSrc = { remote, full, name: f.Name };
+      img._thumbSrc = { remote, full, name: f.Name, video: kindOf === "video", size: f.Size };
       thumb.append(fileIcon(f), img); // 読み込めるまではアイコンを出しておく
       thumbObserver.observe(img);
     } else {
@@ -2205,6 +2219,12 @@ function renderGallery(remote, path, files) {
     const sub = document.createElement("div");
     sub.className = "gsub";
     sub.textContent = f.IsDir ? "フォルダ" : formatSize(f.Size);
+    if (kindOf === "video") {
+      const badge = document.createElement("span");
+      badge.className = "gplay";
+      badge.appendChild(iconEl("icon-play"));
+      thumb.appendChild(badge);
+    }
     card.append(check, thumb, label, sub);
     card.classList.toggle("selected", selected.has(full));
     card.classList.toggle("is-dir", f.IsDir);
@@ -2240,3 +2260,55 @@ $("btn-gallery").addEventListener("click", () => {
   else $("btn-gallery").classList.toggle("active", galleryOn());
 });
 $("btn-gallery").classList.toggle("active", galleryOn());
+
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function imageBlobUrl(b64, name) {
+  const ext = (name.split(".").pop() ?? "").toLowerCase();
+  return URL.createObjectURL(new Blob([b64ToBytes(b64)], { type: IMAGE_EXT[ext] }));
+}
+
+// 動画の先頭部分を読み込み、少し進んだ場面を1枚だけ切り出してサムネイルにする。
+// 先頭に情報がない形式(末尾に情報を持つmp4など)や未対応の形式は失敗し、アイコンのまま残る。
+async function videoThumb(remote, full, name, size) {
+  const b64 = isMobile()
+    ? await invoke("read_file", { remote, path: full })
+    : await invoke("read_file_head", { remote, path: full, bytes: VIDEO_HEAD_BYTES });
+  const ext = (name.split(".").pop() ?? "").toLowerCase();
+  const url = URL.createObjectURL(new Blob([b64ToBytes(b64)], { type: VIDEO_EXT[ext] }));
+  try {
+    const v = document.createElement("video");
+    v.muted = true;
+    v.preload = "auto";
+    v.src = url;
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("timeout")), 8000);
+      v.addEventListener("error", () => reject(new Error("decode")), { once: true });
+      v.addEventListener("loadeddata", () => {
+        const d = Number.isFinite(v.duration) ? v.duration : 0;
+        v.currentTime = Math.min(1, d * 0.1);
+      }, { once: true });
+      v.addEventListener("seeked", () => {
+        clearTimeout(t);
+        resolve();
+      }, { once: true });
+    });
+    const w = 320;
+    const h = Math.max(1, Math.round((w * (v.videoHeight || 9)) / (v.videoWidth || 16)));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext("2d").drawImage(v, 0, 0, w, h);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
+    if (!blob) throw new Error("canvas");
+    return URL.createObjectURL(blob);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
