@@ -1646,6 +1646,9 @@ async function loadRcloneSettings() {
   $("set-notify").checked = st.notify_on_failure ?? true;
   $("set-transfers").value = st.transfers ?? 0;
   $("set-bwlimit").value = st.bwlimit ?? "";
+  $("set-cache-dir").value = st.cache_dir ?? "";
+  $("set-cache-size").value = st.cache_max_size ?? "";
+  $("set-cache-age").value = st.cache_max_age ?? "";
 }
 
 invoke("get_launch_at_login").then((v) => ($("set-login").checked = v)).catch(() => {});
@@ -1706,6 +1709,48 @@ $("btn-clear-cache").addEventListener("click", () => {
   $("cache-info").textContent += "(消去しました)";
 });
 document.querySelector('[data-view="settings"]')?.addEventListener("click", updateCacheInfo);
+
+// マウントのキャッシュ(保存先・最大サイズ・保持期間・使用量・消去)
+function fmtBytes(n) {
+  return formatSizeJa(n);
+}
+$("btn-save-mountcache").addEventListener("click", async () => {
+  const size = $("set-cache-size").value.trim();
+  const age = $("set-cache-age").value.trim();
+  const msg = $("mountcache-msg");
+  if (size && !/^\d+(\.\d+)?[bBkKMGTP]?$/.test(size)) return void (msg.textContent = "最大サイズは「10G」「500M」のように数字+単位で入力してください");
+  if (age && !/^(\d+(ms|s|m|h|d|w|M|y))+$/.test(age)) return void (msg.textContent = "保持期間は「1h」「7d」「1h30m」のように数字+単位で入力してください");
+  try {
+    const cur = await invoke("get_settings");
+    await invoke("save_settings", {
+      settings: { ...cur, cache_dir: $("set-cache-dir").value.trim(), cache_max_size: size, cache_max_age: age },
+    });
+    msg.textContent = "保存しました(次のマウントから反映されます)";
+  } catch (e) {
+    msg.textContent = `保存できません: ${e}`;
+  }
+});
+$("btn-cache-usage").addEventListener("click", async () => {
+  const msg = $("mountcache-msg");
+  msg.textContent = "調べています...";
+  try {
+    const info = await invoke("mount_cache_info");
+    msg.textContent = `使用中: ${fmtBytes(info.bytes)}(${info.dir})`;
+  } catch (e) {
+    msg.textContent = `調べられません: ${e}`;
+  }
+});
+$("btn-clear-mountcache").addEventListener("click", async () => {
+  const msg = $("mountcache-msg");
+  const ok = await askDialog({ title: "マウントのキャッシュを消去しますか?", message: "開いたファイルの一時的な保存分だけが消えます(クラウド上のファイルは消えません)。マウント中は消せません。", okLabel: "消去" });
+  if (!ok) return;
+  try {
+    const freed = await invoke("clear_mount_cache");
+    msg.textContent = `消去しました(${fmtBytes(freed)})`;
+  } catch (e) {
+    msg.textContent = `${e}`;
+  }
+});
 
 for (const [id, key] of [["set-tray", "close_to_tray"], ["set-notify", "notify_on_failure"]]) {
   $(id).addEventListener("change", async () => {

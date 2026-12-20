@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, State};
 
 /// rclone を起動するためのコマンド。
 /// Windows ではコンソールウィンドウ(黒い画面)が一瞬出ないよう CREATE_NO_WINDOW を付ける。
-fn rclone_cmd() -> Command {
+pub(crate) fn rclone_cmd() -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(crate::settings::rclone_program());
     #[cfg(windows)]
@@ -783,6 +783,13 @@ pub struct MountOptions {
     /// VFSキャッシュ方式: off / minimal / writes / full。空は writes
     #[serde(default)]
     pub cache_mode: String,
+    /// キャッシュの保存先・最大サイズ・保持期間(設定画面の値。空なら指定しない)
+    #[serde(default)]
+    pub cache_dir: String,
+    #[serde(default)]
+    pub cache_max_size: String,
+    #[serde(default)]
+    pub cache_max_age: String,
 }
 
 /// `rclone mount` の引数を組み立てる(不正な値は弾く)
@@ -804,6 +811,22 @@ pub fn mount_args(remote: &str, mount_point: &str, opts: &MountOptions) -> Resul
     ];
     if opts.read_only {
         a.push("--read-only".to_string());
+    }
+    let (dir, size, age) = (opts.cache_dir.trim(), opts.cache_max_size.trim(), opts.cache_max_age.trim());
+    if !dir.is_empty() {
+        a.push(format!("--cache-dir={dir}"));
+    }
+    if !size.is_empty() {
+        if !crate::types::valid_bwlimit(size) {
+            return Err("キャッシュの最大サイズは「10G」「500M」のように数字+単位で入力してください".to_string());
+        }
+        a.push(format!("--vfs-cache-max-size={size}"));
+    }
+    if !age.is_empty() {
+        if !crate::types::valid_duration(age) {
+            return Err("キャッシュの保持期間は「1h」「7d」のように数字+単位で入力してください".to_string());
+        }
+        a.push(format!("--vfs-cache-max-age={age}"));
     }
     Ok(a)
 }
@@ -860,7 +883,13 @@ pub fn start_mount(
     mount_point: String,
     options: Option<MountOptions>,
 ) -> Result<(), String> {
-    launch_mount(state.inner(), &remote, &mount_point, &options.unwrap_or_default())
+    let mut opts = options.unwrap_or_default();
+    // キャッシュの設定は、設定画面の値を使う
+    let st = crate::settings::current();
+    opts.cache_dir = st.cache_dir;
+    opts.cache_max_size = st.cache_max_size;
+    opts.cache_max_age = st.cache_max_age;
+    launch_mount(state.inner(), &remote, &mount_point, &opts)
 }
 
 /// 動いているマウントの一覧(終了済みのものは取り除く)
@@ -1249,10 +1278,17 @@ mod tests {
             mount_args("r", "/mnt/x", &o).unwrap(),
             vec!["mount", "r:", "/mnt/x", "--vfs-cache-mode", "writes"]
         );
-        let o = MountOptions { read_only: true, cache_mode: "full".into() };
+        let o = MountOptions { read_only: true, cache_mode: "full".into(), ..Default::default() };
         let a = mount_args("r", "X:", &o).unwrap();
         assert!(a.contains(&"--read-only".to_string()) && a.contains(&"full".to_string()));
         assert!(mount_args("r", " ", &MountOptions::default()).is_err());
+        let o = MountOptions { cache_dir: "D:/c".into(), cache_max_size: "10G".into(), cache_max_age: "7d".into(), ..Default::default() };
+        let a = mount_args("r", "X:", &o).unwrap();
+        assert!(a.contains(&"--cache-dir=D:/c".to_string()));
+        assert!(a.contains(&"--vfs-cache-max-size=10G".to_string()));
+        assert!(a.contains(&"--vfs-cache-max-age=7d".to_string()));
+        assert!(mount_args("r", "X:", &MountOptions { cache_max_size: "big".into(), ..Default::default() }).is_err());
+        assert!(mount_args("r", "X:", &MountOptions { cache_max_age: "long".into(), ..Default::default() }).is_err());
         assert!(mount_args("r", "/m", &MountOptions { cache_mode: "turbo".into(), ..Default::default() }).is_err());
     }
 

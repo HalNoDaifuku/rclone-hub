@@ -6,6 +6,8 @@ mod desktop;
 #[cfg(desktop)]
 mod history;
 #[cfg(desktop)]
+mod vfs_cache;
+#[cfg(desktop)]
 mod links;
 #[cfg(desktop)]
 mod profiles;
@@ -159,6 +161,8 @@ pub fn run() {
             desktop::start_mount,
             desktop::stop_mount,
             desktop::list_mounts,
+            vfs_cache::mount_cache_info,
+            vfs_cache::clear_mount_cache,
         ]);
 
     // マウントはモバイルでは使えない(Androidはroot必須、iOSは不可)ので含めない

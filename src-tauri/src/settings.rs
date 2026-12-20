@@ -18,11 +18,17 @@ pub struct Settings {
     pub transfers: u32,
     /// 全体の転送速度の上限(例: "5M")。空なら無制限。プロファイル側の設定が優先される
     pub bwlimit: String,
+    /// マウントのキャッシュの保存先。空ならrcloneの標準の場所
+    pub cache_dir: String,
+    /// マウントのキャッシュの最大サイズ(例: "10G")。空なら制限なし
+    pub cache_max_size: String,
+    /// キャッシュを残す期間(例: "1h" "7d")。空ならrcloneの標準(1時間)
+    pub cache_max_age: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { rclone_path: String::new(), close_to_tray: true, notify_on_failure: true, transfers: 0, bwlimit: String::new() }
+        Settings { rclone_path: String::new(), close_to_tray: true, notify_on_failure: true, transfers: 0, bwlimit: String::new(), cache_dir: String::new(), cache_max_size: String::new(), cache_max_age: String::new() }
     }
 }
 
@@ -171,7 +177,7 @@ mod tests {
         let d = tmpdir("rt");
         let path = d.join("settings.json");
         assert_eq!(load(&path).unwrap(), Settings::default());
-        let s = Settings { rclone_path: "/opt/x/rclone".into(), close_to_tray: false, notify_on_failure: false, transfers: 8, bwlimit: "5M".into() };
+        let s = Settings { rclone_path: "/opt/x/rclone".into(), close_to_tray: false, notify_on_failure: false, transfers: 8, bwlimit: "5M".into(), ..Default::default() };
         save_to(&path, &s).unwrap();
         assert_eq!(load(&path).unwrap(), s);
         // 将来の項目が増えても古いファイルを読める / 知らない項目があっても読める

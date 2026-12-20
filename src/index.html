@@ -236,6 +236,28 @@
           <button id="btn-clear-cache" class="secondary"><i class="icon-trash-2"></i> キャッシュを消去</button>
           <span id="cache-info" class="note"></span>
         </div>
+        <div class="desktop-only">
+          <h3>マウントのキャッシュ</h3>
+          <p class="note">マウントしたドライブで開いたファイルを、このパソコンに一時的に残して速くします。次にマウントするときから反映されます。</p>
+          <div class="row">
+            <input id="set-cache-dir" type="text" placeholder="保存先(空欄で標準の場所)" />
+            <button class="pick-btn" data-target="set-cache-dir" title="フォルダを選ぶ"><i class="icon-folder-open"></i> 選択</button>
+          </div>
+          <div class="row sync-opts">
+            <label>最大サイズ
+              <input id="set-cache-size" type="text" placeholder="例: 10G(空欄で無制限)" size="16" />
+            </label>
+            <label>保持期間
+              <input id="set-cache-age" type="text" placeholder="例: 7d(空欄で標準の1時間)" size="16" />
+            </label>
+            <button id="btn-save-mountcache" class="secondary">保存</button>
+          </div>
+          <div class="row">
+            <button id="btn-cache-usage" class="secondary"><i class="icon-hard-drive"></i> 使用量を調べる</button>
+            <button id="btn-clear-mountcache" class="secondary danger"><i class="icon-trash-2"></i> マウントのキャッシュを消去</button>
+          </div>
+          <p id="mountcache-msg" class="note"></p>
+        </div>
         <p class="note">アプリを閉じるとフォルダ一覧のキャッシュは消えます。サムネイルの画像も同じく消去されます。マウントのキャッシュ方式は、マウント画面で選べます。</p>
 
         <div class="desktop-only">
