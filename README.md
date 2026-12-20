@@ -1,7 +1,6 @@
 # rclonehub
 
-rcloneをGUIで使うためのアプリです。Windows / macOS / Linux / Android / iOS で動きます(Rust + Tauri)。
-左サイドバーで「ブラウズ」「同期」「マウント」などを切り替える画面は、[Filen Desktop](https://filen.io/) のUIを**あくまで参考**にしています。Filenとは無関係の別のアプリで、見た目や操作を完全に真似たものではありません。
+rcloneをGUIで使うためのアプリです。Windows / macOS / Linux / Android / iOS で動きます(Rust + Tauri)。左サイドバーで「ブラウズ」「同期」「マウント」などを切り替えます。
 
 > **rclonehubは非公式プロジェクトです。** rclone本体の作者・プロジェクトとは関係ありません。
 > "rclone"は、rcloneの作者であるNick Craig-Wood氏の商標です。
@@ -122,3 +121,6 @@ rclone-hub/
 - 画面のアイコンは [Lucide](https://lucide.dev/)(ISC)、各サービスのロゴは [Simple Icons](https://simpleicons.org/)(CC0)のフォントを、使うものだけに絞って `src/fonts/` に入れています。
 - ロゴそのものは各社の商標です。rclonehubは非公式で、各サービスとは関係ありません(`src/fonts/DISCLAIMER-simple-icons.md` 参照)。
 - アイコンを足したら `tools/build_icons.py` を再実行します(使い方はファイルの先頭に書いてあります)。
+
+## 参考にしたもの
+画面のつくり(左サイドバーで機能を切り替える形など)は、[Filen Desktop](https://filen.io/) のUIをあくまで参考にしています。Filenとは無関係の別のアプリで、見た目や操作を真似たものではありません。
