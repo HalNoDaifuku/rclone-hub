@@ -86,6 +86,56 @@ pub fn list_remotes_info() -> Result<Vec<RemoteInfo>, String> {
     Ok(remotes_from_dump(&dump))
 }
 
+/// リモートに実際につながるかを確かめる(ルートを1件だけ読む。最大20秒)。
+/// つながらないとき、理由(rcloneのエラーの最後の行)を返す。
+#[tauri::command(async)]
+pub fn check_remote(remote: String) -> Result<(), String> {
+    let mut child = rclone_cmd()
+        .args(["lsf", "--max-depth", "1", &format!("{remote}:")])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("rcloneの実行に失敗しました: {e}"))?;
+    let (tx, rx) = std::sync::mpsc::channel::<bool>();
+    // 最初の1行が読めた(=つながった)ら、残りを待たずに成功にする
+    if let Some(out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let got = BufReader::new(out).lines().next().is_some();
+            let _ = tx.send(got);
+        });
+    }
+    let started = std::time::Instant::now();
+    loop {
+        if matches!(rx.try_recv(), Ok(true)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    return Ok(()); // 中身が空でも、つながってはいる
+                }
+                let mut err = String::new();
+                if let Some(mut e) = child.stderr.take() {
+                    use std::io::Read;
+                    let _ = e.read_to_string(&mut err);
+                }
+                let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("接続できませんでした");
+                return Err(last.trim().to_string());
+            }
+            Ok(None) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        if started.elapsed() > Duration::from_secs(20) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("20秒たっても応答がありませんでした".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// ファイルの先頭 `bytes` バイトだけを base64 で返す(動画のサムネイル用)。最大16MB。
 #[tauri::command(async)]
 pub fn read_file_head(remote: String, path: String, bytes: usize) -> Result<String, String> {
@@ -1330,5 +1380,13 @@ mod tests {
         let one = search_files(":local".into(), root.to_string_lossy().to_string(), "report".into(), Some(1)).unwrap();
         assert_eq!(one.len(), 1);
         assert!(search_files(":local".into(), root.to_string_lossy().to_string(), " ".into(), None).is_err());
+    }
+
+    #[test]
+    fn check_remote_reports_reachable_and_unreachable() {
+        // 実在するローカルは成功(空でも)、存在しないリモートは理由つきで失敗
+        assert!(check_remote(":local".into()).is_ok());
+        let err = check_remote("no-such-remote-xyz".into()).unwrap_err();
+        assert!(!err.is_empty());
     }
 }

@@ -130,6 +130,7 @@ pub fn run() {
             desktop::list_remotes_info,
             desktop::list_path,
             desktop::remote_about,
+            desktop::check_remote,
             desktop::public_link,
             desktop::read_file,
             desktop::read_file_head,

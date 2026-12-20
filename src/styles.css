@@ -316,3 +316,10 @@ html.dark .gcard { background: rgba(255,255,255,.04); border-color: rgba(255,255
 
 .gplay { position: absolute; right: 6px; bottom: 6px; z-index: 2; width: 26px; height: 26px; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 13px; pointer-events: none; }
 h3 { margin: 16px 0 4px; font-size: 14px; }
+
+.rstat { font-size: 11px; margin-top: 4px; padding: 1px 8px; border-radius: 10px; background: rgba(128,128,128,.18); }
+.rstat[data-state="ok"] { background: rgba(34,160,90,.18); color: #1b8a4b; }
+.rstat[data-state="error"] { background: #d9534f; color: #fff; }
+html.dark .rstat[data-state="ok"] { color: #5fd48c; }
+.remote-card.unreachable { border-color: #d9534f; }
+#btn-recheck { margin-bottom: 8px; }

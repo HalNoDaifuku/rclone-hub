@@ -125,13 +125,56 @@ function renderRemoteGrid() {
     const usage = document.createElement("div");
     usage.className = "usage";
     usage.hidden = true;
-    card.append(remoteIcon(r.type), name, type, usage);
+    const stat = document.createElement("span");
+    stat.className = "rstat";
+    stat.hidden = true;
+    card.append(remoteIcon(r.type), name, type, usage, stat);
     card.addEventListener("click", () => openRemote(r.name));
     grid.appendChild(card);
     aboutQueue.push({ name: r.name, usage });
+    if (!isMobile()) checkQueue.push({ name: r.name, stat, card });
   }
   runAboutQueue();
+  runCheckQueue();
 }
+
+// 接続の確認(デスクトップ): 各リモートに実際につながるかを、同時2件まで調べてカードに印を付ける。
+// つながらないものは、理由をカードに出す。
+const checkQueue = [];
+let checkRunning = 0;
+function runCheckQueue() {
+  while (checkRunning < 2 && checkQueue.length > 0) {
+    const { name, stat, card } = checkQueue.shift();
+    checkRunning++;
+    stat.hidden = false;
+    stat.dataset.state = "checking";
+    stat.textContent = "確認中...";
+    invoke("check_remote", { remote: name })
+      .then(() => {
+        stat.dataset.state = "ok";
+        stat.textContent = "接続OK";
+        card.classList.remove("unreachable");
+      })
+      .catch((e) => {
+        stat.dataset.state = "error";
+        stat.textContent = "接続できません";
+        stat.title = `${e}`;
+        card.classList.add("unreachable");
+        card.title = `${name}: ${e}`;
+      })
+      .finally(() => {
+        checkRunning--;
+        runCheckQueue();
+      });
+  }
+}
+$("btn-recheck").addEventListener("click", () => {
+  if (checkQueue.length > 0 || checkRunning > 0) return;
+  for (const card of document.querySelectorAll(".remote-card")) {
+    checkQueue.push({ name: card.dataset.remote, stat: card.querySelector(".rstat"), card });
+  }
+  runCheckQueue();
+});
 
 // 容量表示は、カードを先に出してから、少しずつ(同時2件まで)取得して後から足す。
 // 非対応のリモートや、つながらないリモートは何も出さない。
