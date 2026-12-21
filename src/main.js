@@ -1013,12 +1013,12 @@ async function uploadFileInChunks(remote, dir, file, onProgress) {
 
 $("btn-upload").addEventListener("click", async () => {
   if (isMobile()) return $("upload-input").click();
-  const picked = await window.__TAURI__.dialog.open({ multiple: true, directory: false, title: "アップロードするファイルを選択" });
+  const picked = await window.__TAURI__.dialog.open({ multiple: true, directory: false, title: window.t("アップロードするファイルを選択") });
   if (picked) await uploadLocalPaths(Array.isArray(picked) ? picked : [picked]);
 });
 
 $("btn-upload-dir").addEventListener("click", async () => {
-  const picked = await window.__TAURI__.dialog.open({ multiple: false, directory: true, title: "アップロードするフォルダを選択" });
+  const picked = await window.__TAURI__.dialog.open({ multiple: false, directory: true, title: window.t("アップロードするフォルダを選択") });
   if (!picked) return;
   const remote = $("remote-select").value;
   try {
@@ -1078,7 +1078,7 @@ function pickFolder() {
       item(remoteIcon("local", true), "このパソコン(フォルダ選択ダイアログ)", async () => {
         dlg.close();
         try {
-          const dir = await window.__TAURI__.dialog.open({ directory: true, multiple: false, title: "フォルダを選択" });
+          const dir = await window.__TAURI__.dialog.open({ directory: true, multiple: false, title: window.t("フォルダを選択") });
           finish(typeof dir === "string" ? dir : null);
         } catch (e) {
           console.error(e);
@@ -1432,7 +1432,7 @@ function renderProfiles() {
       const b = document.createElement("span");
       b.className = "badge last-run";
       b.dataset.result = last.result;
-      b.textContent = `前回: ${RESULT_LABEL[last.result] ?? last.result} ${new Date(last.ts_ms).toLocaleString("ja-JP")}`;
+      b.textContent = `前回: ${RESULT_LABEL[last.result] ?? last.result} ${new Date(last.ts_ms).toLocaleString(window.__i18n ? window.__i18n.locale() : "ja-JP")}`;
       if (last.errors?.length) b.title = last.errors.join("\n");
       badges.appendChild(b);
     }
@@ -1662,6 +1662,10 @@ $("btn-import").addEventListener("click", async () => {
 $("theme-select").value = window.__getTheme ? window.__getTheme() : "auto";
 $("theme-select").addEventListener("change", (ev) => window.__setTheme(ev.target.value));
 
+// --- 表示言語(自動 / 日本語 / English)。切り替えると再読み込みする ---
+$("lang-select").value = window.__i18n ? window.__i18n.pref() : "auto";
+$("lang-select").addEventListener("change", (ev) => window.__i18n && window.__i18n.set(ev.target.value));
+
 // --- rclone の場所(デスクトップ) ---
 async function checkRclone() {
   const banner = $("rclone-banner");
@@ -1807,7 +1811,7 @@ for (const [id, key] of [["set-tray", "close_to_tray"], ["set-notify", "notify_o
 }
 
 $("btn-rclone-browse").addEventListener("click", async () => {
-  const picked = await window.__TAURI__.dialog.open({ multiple: false, directory: false, title: "rclone の実行ファイルを選択" });
+  const picked = await window.__TAURI__.dialog.open({ multiple: false, directory: false, title: window.t("rclone の実行ファイルを選択") });
   if (typeof picked === "string") $("rclone-path").value = picked;
 });
 
@@ -1915,7 +1919,7 @@ async function loadHistory() {
     badge.textContent = RESULT_LABEL[e.result] ?? e.result;
     const when = document.createElement("span");
     when.className = "history-when";
-    when.textContent = `${new Date(e.ts_ms).toLocaleString("ja-JP")}(${e.secs}秒)`;
+    when.textContent = `${new Date(e.ts_ms).toLocaleString(window.__i18n ? window.__i18n.locale() : "ja-JP")}(${e.secs}秒)`;
     head.append(badge, when);
     const title = document.createElement("div");
     title.className = "profile-paths";
@@ -2198,10 +2202,10 @@ async function loadLinks() {
     head.className = "history-head";
     const badge = document.createElement("span");
     badge.className = "badge";
-    badge.textContent = expired ? "期限切れ" : r.expires_ms ? `期限 ${new Date(r.expires_ms).toLocaleString("ja-JP")}` : "期限なし";
+    badge.textContent = expired ? "期限切れ" : r.expires_ms ? `期限 ${new Date(r.expires_ms).toLocaleString(window.__i18n ? window.__i18n.locale() : "ja-JP")}` : "期限なし";
     const when = document.createElement("span");
     when.className = "history-when";
-    when.textContent = `作成 ${new Date(r.created_ms).toLocaleString("ja-JP")}`;
+    when.textContent = `作成 ${new Date(r.created_ms).toLocaleString(window.__i18n ? window.__i18n.locale() : "ja-JP")}`;
     head.append(badge, when);
     const title = document.createElement("div");
     title.className = "profile-paths";
