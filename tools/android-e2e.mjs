@@ -278,6 +278,54 @@ await step("ファイル操作: フォルダ作成・アップロード・名前
   assert((await ls(dir)).length === 0, `削除後も残っている: ${await ls(dir)}`);
 });
 
+await step("写真の自動アップロード: 初期はオフ、撮影日の年/月フォルダに振り分けて送り、2回目は送らない", async () => {
+  assert((await invoke("photo_supported")) === true, "photo_supported が true ではない");
+  const initial = await invoke("photo_settings_get");
+  assert(initial.enabled === false, `初期設定がオフではない: ${JSON.stringify(initial)}`);
+
+  // 端末の写真フォルダにテスト用の写真を置く(中身は何でもよい。日付はファイル名・更新日時から決まる)
+  for (const perm of ["READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_EXTERNAL_STORAGE"]) {
+    try {
+      adb(["shell", "pm", "grant", PKG, `android.permission.${perm}`]);
+    } catch {
+      /* その端末のバージョンに無い権限は無視する */
+    }
+  }
+  const tmp = join(OUT, "photo-fixture.jpg");
+  writeFileSync(tmp, "not-really-a-jpeg");
+  const cam = "/sdcard/DCIM/Camera";
+  sh(`mkdir -p ${cam}`);
+  const put = (name, when) => {
+    adb(["push", tmp, `${cam}/${name}`]);
+    sh(`touch -d "${when}" "${cam}/${name}"`);
+  };
+  put("PXL_20261203_101010.jpg", "2026-12-04 10:00:00"); // ファイル名の日付が優先 → 2026/12
+  put("IMG_20250315_090000.jpg", "2025-03-16 09:00:00"); // → 2025/03
+  put("plain.jpg", "2024-07-09 12:00:00"); // 日付の無い名前は更新日時 → 2024/07
+  put(".trashed-1-old.jpg", "2024-01-01 12:00:00"); // ごみ箱の中身は送らない
+  put("notes.txt", "2024-01-01 12:00:00"); // 写真ではない
+
+  assert((await invoke("photo_permission", { request: false })) === true, "写真を読む権限が付いていない");
+  const dest = `/data/data/${PKG}/files/rh/photos`;
+  asApp("mkdir -p files/rh/photos");
+  await invoke("photo_settings_set", {
+    settings: { enabled: true, remote: "local", path: dest, folders: ["DCIM"], include_videos: false },
+  });
+
+  const first = await invoke("photo_upload_run");
+  assert(first.uploaded >= 3 && first.failed === 0, `アップロード結果が想定外: ${JSON.stringify(first)}`);
+  const listing = (d) => asApp(`ls files/rh/photos/${d} 2>&1`).trim();
+  assert(listing("2026/12").includes("PXL_20261203_101010.jpg"), `2026/12 に入っていない: ${listing("2026/12")}`);
+  assert(listing("2025/03").includes("IMG_20250315_090000.jpg"), `2025/03 に入っていない: ${listing("2025/03")}`);
+  assert(listing("2024/07").includes("plain.jpg"), `2024/07 に入っていない: ${listing("2024/07")}`);
+  const all = asApp("find files/rh/photos -type f").trim();
+  assert(!all.includes("trashed") && !all.includes("notes.txt"), `送らないはずのファイルが送られた: ${all}`);
+
+  const second = await invoke("photo_upload_run");
+  assert(second.total === 0 && second.uploaded === 0, `2回目に同じ写真を送り直した: ${JSON.stringify(second)}`);
+  sh(`rm -f ${cam}/PXL_20261203_101010.jpg ${cam}/IMG_20250315_090000.jpg ${cam}/plain.jpg ${cam}/.trashed-1-old.jpg ${cam}/notes.txt`);
+});
+
 await step("アプリが落ちていない", async () => {
   const pid = sh(`pidof ${PKG}`).trim();
   assert(pid, "アプリのプロセスが終了している");

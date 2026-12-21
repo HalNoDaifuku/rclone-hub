@@ -1075,7 +1075,7 @@ function pickFolder() {
     $("pick-ok").hidden = state.mode === "root";
     if (state.mode === "root") {
       $("pick-path").textContent = "場所を選んでください";
-      item(remoteIcon("local", true), "このパソコン(フォルダ選択ダイアログ)", async () => {
+      if (!isMobile()) item(remoteIcon("local", true), "このパソコン(フォルダ選択ダイアログ)", async () => {
         dlg.close();
         try {
           const dir = await window.__TAURI__.dialog.open({ directory: true, multiple: false, title: window.t("フォルダを選択") });
@@ -1884,6 +1884,8 @@ async function setupDragDrop() {
     // 保存した同期を読み込み、「起動時に自動開始」のものを開始する
     await loadProfiles();
     for (const p of profiles) if (p.autostart) await startProfile(p);
+  } else {
+    initPhotoUpload();
   }
 })();
 
@@ -2403,4 +2405,132 @@ async function videoThumb(remote, full, name, size) {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+
+// --- 写真の自動アップロード(Android) ---
+// 設定は端末に保存される。有効なとき、起動時と前面に戻ったときに(10分以上あいていれば)自動で実行する。
+const photo = { running: false, lastRun: 0, enabled: false };
+
+function photoMsg(text) {
+  $("photo-msg").textContent = text;
+}
+
+/** "remote:path" を設定の形に分ける */
+function parsePhotoDest(text) {
+  const t = text.trim();
+  const i = t.indexOf(":");
+  if (i <= 0) return { remote: "", path: "" };
+  return { remote: t.slice(0, i), path: t.slice(i + 1) };
+}
+
+function readPhotoForm() {
+  const { remote, path } = parsePhotoDest($("photo-dest").value);
+  return {
+    enabled: $("photo-enabled").checked,
+    remote,
+    path,
+    folders: $("photo-folders").value.split(/[,、\n]/).map((x) => x.trim()).filter(Boolean),
+    include_videos: $("photo-videos").checked,
+  };
+}
+
+function fillPhotoForm(s) {
+  $("photo-enabled").checked = s.enabled;
+  $("photo-dest").value = s.remote ? `${s.remote}:${s.path}` : "";
+  $("photo-folders").value = s.folders.join(", ");
+  $("photo-videos").checked = s.include_videos;
+  photo.enabled = s.enabled;
+}
+
+/** 写真を読む権限を確保する。ダイアログの答えを最大60秒待つ。 */
+async function ensurePhotoPermission() {
+  if (await invoke("photo_permission", { request: false })) return true;
+  await invoke("photo_permission", { request: true });
+  for (let i = 0; i < 60; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    if (await invoke("photo_permission", { request: false })) return true;
+  }
+  return false;
+}
+
+async function savePhotoSettings() {
+  const form = readPhotoForm();
+  if (form.enabled && !form.remote) {
+    $("photo-enabled").checked = false;
+    return photoMsg("先にアップロード先を選んでください");
+  }
+  try {
+    if (form.enabled) {
+      photoMsg("写真へのアクセスを確認しています...");
+      if (!(await ensurePhotoPermission())) {
+        $("photo-enabled").checked = false;
+        form.enabled = false;
+        await invoke("photo_settings_set", { settings: form });
+        return photoMsg("写真へのアクセスが許可されていません。端末の設定でこのアプリに「写真と動画」を許可してください");
+      }
+    }
+    const saved = await invoke("photo_settings_set", { settings: form });
+    fillPhotoForm(saved);
+    photoMsg(saved.enabled ? "保存しました。自動アップロードをオンにしました" : "保存しました(自動アップロードはオフです)");
+    if (saved.enabled) runPhotoUpload(true);
+  } catch (e) {
+    photoMsg(`保存できません: ${e}`);
+  }
+}
+
+async function runPhotoUpload(manual) {
+  if (photo.running) return;
+  photo.running = true;
+  photo.lastRun = Date.now();
+  if (manual) photoMsg("写真を探しています...");
+  try {
+    const r = await invoke("photo_upload_run");
+    if (r.total === 0) {
+      if (manual) photoMsg("新しくアップロードする写真はありません");
+    } else {
+      const err = r.errors.length ? ` ${r.errors.join(" / ")}` : "";
+      photoMsg(`${r.uploaded} 件の写真をアップロードしました${r.failed ? `(${r.failed} 件は失敗)` : ""}${err}`);
+    }
+  } catch (e) {
+    photoMsg(`エラー: ${e}`);
+  } finally {
+    photo.running = false;
+  }
+}
+
+async function initPhotoUpload() {
+  try {
+    if (!(await invoke("photo_supported"))) return;
+    $("photo-section").hidden = false;
+    fillPhotoForm(await invoke("photo_settings_get"));
+  } catch (e) {
+    console.error("写真の自動アップロードの設定を読めません:", e);
+    return;
+  }
+  $("photo-enabled").addEventListener("change", savePhotoSettings);
+  $("btn-photo-save").addEventListener("click", savePhotoSettings);
+  $("btn-photo-run").addEventListener("click", async () => {
+    const form = readPhotoForm();
+    if (!form.remote) return photoMsg("先にアップロード先を選んでください");
+    try {
+      // 設定(アップロード先など)を反映してから、有効・無効にかかわらず今すぐ一度だけ実行する
+      if (!(await ensurePhotoPermission())) return photoMsg("写真へのアクセスが許可されていません。端末の設定でこのアプリに「写真と動画」を許可してください");
+      await invoke("photo_settings_set", { settings: form });
+    } catch (e) {
+      return photoMsg(`エラー: ${e}`);
+    }
+    runPhotoUpload(true);
+  });
+  window.__TAURI__.event.listen("photo-upload", (ev) => {
+    const p = ev.payload;
+    if (p.phase === "uploading") photoMsg(`アップロード中 (${p.done + 1}/${p.total}) ${p.current}`);
+    else if (p.phase === "scanning") photoMsg("写真を探しています...");
+  });
+  // 起動時と、前面に戻ったとき(10分以上あいていれば)に自動で動かす
+  const auto = () => {
+    if (photo.enabled && Date.now() - photo.lastRun > 10 * 60 * 1000) runPhotoUpload(false);
+  };
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && auto());
+  auto();
 }

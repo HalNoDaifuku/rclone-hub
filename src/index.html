@@ -265,6 +265,32 @@
         </div>
         <p class="note">アプリを閉じるとフォルダ一覧のキャッシュは消えます。サムネイルの画像も同じく消去されます。マウントのキャッシュ方式は、マウント画面で選べます。</p>
 
+        <!-- 写真の自動アップロード(Androidのみ。対応していない端末では隠れたまま) -->
+        <div id="photo-section" hidden>
+          <h2>写真の自動アップロード</h2>
+          <p class="note">端末の写真を、撮影した年月ごとのフォルダ(例: 2026/12、2025/03)に分けて、選んだ場所へアップロードします。アプリを開いているときに動きます(起動時・前面に戻ったとき・「今すぐアップロード」)。アップロード済みの写真は、二度送りません。</p>
+          <label class="row watch-opt">
+            <input id="photo-enabled" type="checkbox" />
+            写真を自動でアップロードする(初期設定はオフ)
+          </label>
+          <div class="row">
+            <input id="photo-dest" type="text" placeholder="アップロード先 (例: remote:Photos)" />
+            <button class="pick-btn" data-target="photo-dest" title="フォルダを選ぶ"><i class="icon-folder-open"></i> 選択</button>
+          </div>
+          <div class="row">
+            <input id="photo-folders" type="text" placeholder="対象フォルダ(カンマ区切り。例: DCIM, Pictures)" />
+          </div>
+          <label class="row watch-opt">
+            <input id="photo-videos" type="checkbox" />
+            動画もアップロードする
+          </label>
+          <div class="row">
+            <button id="btn-photo-save" class="secondary">保存</button>
+            <button id="btn-photo-run" class="secondary"><i class="icon-upload"></i> 今すぐアップロード</button>
+          </div>
+          <p id="photo-msg" class="note"></p>
+        </div>
+
         <div class="desktop-only">
           <h2>常駐と通知</h2>
           <label class="row watch-opt">

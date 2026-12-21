@@ -1,4 +1,5 @@
 mod types;
+mod photos;
 
 // デスクトップ: rclone 実行ファイルを呼び出す / モバイル: librclone を直接呼び出す
 #[cfg(desktop)]
@@ -189,6 +190,11 @@ pub fn run() {
         mobile::upload_finish,
         mobile::upload_abort,
         mobile::read_file,
+        mobile::photo_supported,
+        mobile::photo_settings_get,
+        mobile::photo_settings_set,
+        mobile::photo_permission,
+        mobile::photo_upload_run,
     ]);
 
     let app = builder

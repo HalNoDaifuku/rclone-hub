@@ -4,6 +4,7 @@
 //! Android: librclone.so を CI で Go からクロスビルドし、APK の jniLibs に同梱して dlopen する。
 //! iOS: Go の c-archive (librclone.a) を静的にリンクする(iOSは動的ロードが使えない)。
 
+use crate::photos::{self, Ledger, PhotoSettings};
 use crate::types::{
     about_from_json, plan_paste, remotes_from_dump, size_from_json, About, LinkOptions, RcloneFile, RemoteInfo, SizeInfo,
 };
@@ -581,4 +582,339 @@ pub fn start_sync(
     });
 
     Ok(id)
+}
+
+// ---- 写真の自動アップロード(Android) ----
+// 端末の写真フォルダ(DCIM など)を探し、撮影日の「年/月」フォルダに分けてアップロードする。
+// 画面を開いているとき(起動時・前面に戻ったとき・「今すぐ」)に動く。アップロード済みの印を端末に残し、同じ写真は送らない。
+// iOS は写真ライブラリへの専用の連携が要るため未対応。
+
+fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(config_path(app)?.parent().map(PathBuf::from).unwrap_or_default())
+}
+
+fn photo_settings_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(data_dir(app)?.join("photo-upload.json"))
+}
+
+fn photo_ledger_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(data_dir(app)?.join("photo-ledger.json"))
+}
+
+/// この端末で写真の自動アップロードが使えるか
+#[tauri::command]
+pub fn photo_supported() -> bool {
+    cfg!(target_os = "android")
+}
+
+#[tauri::command]
+pub fn photo_settings_get(app: AppHandle) -> Result<PhotoSettings, String> {
+    let path = photo_settings_path(&app)?;
+    Ok(std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<PhotoSettings>(&t).ok())
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn photo_settings_set(app: AppHandle, settings: PhotoSettings) -> Result<PhotoSettings, String> {
+    let s = settings.normalize();
+    if s.enabled && s.remote.is_empty() {
+        return Err("アップロード先のリモートを選んでください".to_string());
+    }
+    let text = serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?;
+    std::fs::write(photo_settings_path(&app)?, text).map_err(|e| format!("設定を保存できません: {e}"))?;
+    Ok(s)
+}
+
+fn load_ledger(app: &AppHandle) -> Ledger {
+    photo_ledger_path(app)
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_ledger(app: &AppHandle, ledger: &Ledger) {
+    if let (Ok(p), Ok(t)) = (photo_ledger_path(app), serde_json::to_string(ledger)) {
+        let _ = std::fs::write(p, t);
+    }
+}
+
+/// 写真を読む権限があるか調べる。`request` が true で未許可なら、許可のダイアログを出す(答えは後から届く)。
+#[tauri::command(async)]
+pub fn photo_permission(app: AppHandle, request: bool) -> Result<bool, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = &app;
+        android_perm::check_or_request(&app, request)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, request);
+        Err("この端末では写真の自動アップロードに未対応です".to_string())
+    }
+}
+
+#[cfg(target_os = "android")]
+mod android_perm {
+    use jni::objects::{JObject, JValue};
+    use jni::JavaVM;
+    use tauri::AppHandle;
+
+    const REQUEST_CODE: i32 = 4242;
+
+    /// 端末のバージョンに合わせて、必要な権限の名前を返す
+    fn wanted(sdk: i32, videos: bool) -> Vec<&'static str> {
+        if sdk >= 33 {
+            let mut v = vec!["android.permission.READ_MEDIA_IMAGES"];
+            if videos {
+                v.push("android.permission.READ_MEDIA_VIDEO");
+            }
+            v
+        } else {
+            vec!["android.permission.READ_EXTERNAL_STORAGE"]
+        }
+    }
+
+    fn with_env<T>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> jni::errors::Result<T>) -> Result<T, String> {
+        let ctx = ndk_context::android_context();
+        // SAFETY: ndk-context が保持している、アプリのJavaVMとActivityのポインタ。
+        let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("JavaVMを取得できません: {e}"))?;
+        let mut env = vm.attach_current_thread().map_err(|e| format!("JNIに接続できません: {e}"))?;
+        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let result = f(&mut env, &activity);
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+            return Err("権限の確認でJavaの例外が起きました".to_string());
+        }
+        result.map_err(|e| format!("権限の確認に失敗しました: {e}"))
+    }
+
+    fn sdk_int(env: &mut jni::JNIEnv) -> jni::errors::Result<i32> {
+        env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()
+    }
+
+    fn granted(env: &mut jni::JNIEnv, activity: &JObject, name: &str) -> jni::errors::Result<bool> {
+        let s = env.new_string(name)?;
+        let r = env
+            .call_method(activity, "checkSelfPermission", "(Ljava/lang/String;)I", &[JValue::Object(&s)])?
+            .i()?;
+        Ok(r == 0) // PERMISSION_GRANTED
+    }
+
+    pub fn check_or_request(app: &AppHandle, request: bool) -> Result<bool, String> {
+        let names = with_env(|env, activity| {
+            let sdk = sdk_int(env)?;
+            let mut missing: Vec<&'static str> = Vec::new();
+            // 画像の権限だけを必須にする(動画は別に許可されていなくても写真は送れる)
+            for n in wanted(sdk, false) {
+                if !granted(env, activity, n)? {
+                    missing.push(n);
+                }
+            }
+            Ok((sdk, missing))
+        })?;
+        let (sdk, missing) = names;
+        if missing.is_empty() {
+            return Ok(true);
+        }
+        if request {
+            // 許可の画面は、アプリの画面と同じスレッド(メイン)から出す
+            let all = wanted(sdk, true);
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.run_on_main_thread(move || {
+                let r = with_env(|env, activity| {
+                    let arr = env.new_object_array(all.len() as i32, "java/lang/String", JObject::null())?;
+                    for (i, n) in all.iter().enumerate() {
+                        let s = env.new_string(n)?;
+                        env.set_object_array_element(&arr, i as i32, s)?;
+                    }
+                    env.call_method(
+                        activity,
+                        "requestPermissions",
+                        "([Ljava/lang/String;I)V",
+                        &[JValue::Object(&arr), JValue::Int(REQUEST_CODE)],
+                    )?;
+                    Ok(())
+                });
+                let _ = tx.send(r);
+            })
+            .map_err(|e| format!("許可の画面を出せません: {e}"))?;
+            rx.recv_timeout(std::time::Duration::from_secs(10))
+                .map_err(|_| "許可の画面を出せませんでした".to_string())??;
+        }
+        Ok(false)
+    }
+}
+
+static PHOTO_RUNNING: AtomicBool = AtomicBool::new(false);
+
+#[derive(serde::Serialize, Default)]
+pub struct PhotoRunSummary {
+    pub uploaded: u32,
+    pub skipped: u32,
+    pub failed: u32,
+    pub total: u32,
+    pub errors: Vec<String>,
+}
+
+struct Candidate {
+    path: PathBuf,
+    size: u64,
+    mtime: i64,
+}
+
+/// 指定のフォルダの下を探して、アップロード対象のファイルを集める
+fn scan_photos(roots: &[PathBuf], include_videos: bool, ledger: &Ledger) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    let mut stack: Vec<(PathBuf, u32)> = roots.iter().map(|r| (r.clone(), 0)).collect();
+    let now = std::time::SystemTime::now();
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue; // .thumbnails や .trashed- など
+            }
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                if depth < 6 {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            if !photos::is_photo(&name, include_videos) || meta.len() == 0 {
+                continue;
+            }
+            let modified = meta.modified().ok();
+            // 書き込み中かもしれない新しすぎるファイルは、次の機会に回す
+            if modified.is_some_and(|m| now.duration_since(m).map(|d| d.as_secs() < 10).unwrap_or(false)) {
+                continue;
+            }
+            let mtime = modified
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            if ledger.uploaded.contains(&photos::ledger_key(&path.to_string_lossy(), meta.len(), mtime)) {
+                continue;
+            }
+            out.push(Candidate { path, size: meta.len(), mtime });
+        }
+    }
+    out.sort_by_key(|c| (c.mtime, c.path.clone()));
+    out
+}
+
+fn photo_event(app: &AppHandle, phase: &str, summary: &PhotoRunSummary, current: &str) {
+    let _ = app.emit(
+        "photo-upload",
+        json!({
+            "phase": phase, "done": summary.uploaded + summary.failed, "total": summary.total,
+            "uploaded": summary.uploaded, "failed": summary.failed, "current": current,
+        }),
+    );
+}
+
+/// 写真を探して、年/月のフォルダに分けてアップロードする(完了まで待つ)
+#[tauri::command(async)]
+pub fn photo_upload_run(app: AppHandle) -> Result<PhotoRunSummary, String> {
+    if !cfg!(target_os = "android") {
+        return Err("この端末では写真の自動アップロードに未対応です".to_string());
+    }
+    let settings = photo_settings_get(app.clone())?;
+    if settings.remote.is_empty() {
+        return Err("アップロード先のリモートを選んでください".to_string());
+    }
+    if PHOTO_RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("すでにアップロード中です".to_string());
+    }
+    let result = run_photo_upload(&app, &settings);
+    PHOTO_RUNNING.store(false, Ordering::SeqCst);
+    match &result {
+        Ok(s) => photo_event(&app, "done", s, ""),
+        Err(e) => {
+            let _ = app.emit("photo-upload", json!({ "phase": "error", "message": e }));
+        }
+    }
+    result
+}
+
+fn run_photo_upload(app: &AppHandle, settings: &PhotoSettings) -> Result<PhotoRunSummary, String> {
+    let rclone = load(app)?;
+    let mut ledger = load_ledger(app);
+    let storage = PathBuf::from("/storage/emulated/0");
+    let roots: Vec<PathBuf> = settings
+        .folders
+        .iter()
+        .map(|f| if f.starts_with('/') { PathBuf::from(f) } else { storage.join(f) })
+        .collect();
+    let mut summary = PhotoRunSummary::default();
+    photo_event(app, "scanning", &summary, "");
+    let found = scan_photos(&roots, settings.include_videos, &ledger);
+    summary.total = found.len() as u32;
+    let mut consecutive_failures = 0;
+    let mut since_save = 0;
+
+    for c in found {
+        let name = c.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let parent = c.path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        photo_event(app, "uploading", &summary, &name);
+
+        // 撮影日: EXIF → ファイル名 → 更新日時
+        let head = if photos::may_have_exif(&name) {
+            use std::io::Read;
+            let mut buf = vec![0u8; 128 * 1024];
+            std::fs::File::open(&c.path)
+                .and_then(|mut f| f.read(&mut buf).map(|n| buf.truncate(n)))
+                .map(|_| buf)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let (year, month) = photos::plan_date(&head, &name, c.mtime);
+        let dir = photos::dest_dir(&settings.path, year, month);
+        // 同じ場所に同名の別ファイルがあるときは、名前を変えて上書きを避ける
+        let mut dst_name = name.clone();
+        if ledger.targets.contains(&format!("{dir}/{dst_name}")) {
+            dst_name = photos::alt_name(&name, c.mtime);
+        }
+
+        let r = rclone.call(
+            "operations/copyfile",
+            &json!({
+                "srcFs": parent, "srcRemote": name,
+                "dstFs": fs_of(&settings.remote, &dir), "dstRemote": dst_name,
+                "_config": { "IgnoreExisting": true },
+            }),
+        );
+        CONFIG_USED.store(true, Ordering::SeqCst);
+        match r {
+            Ok(_) => {
+                consecutive_failures = 0;
+                summary.uploaded += 1;
+                ledger.uploaded.insert(photos::ledger_key(&c.path.to_string_lossy(), c.size, c.mtime));
+                ledger.targets.insert(format!("{dir}/{dst_name}"));
+                since_save += 1;
+                if since_save >= 20 {
+                    save_ledger(app, &ledger);
+                    since_save = 0;
+                }
+            }
+            Err(e) => {
+                summary.failed += 1;
+                consecutive_failures += 1;
+                if summary.errors.len() < 5 {
+                    summary.errors.push(format!("{name}: {e}"));
+                }
+                // つながらない状況で全部に失敗し続けないよう、続けて失敗したら止める
+                if consecutive_failures >= 5 {
+                    break;
+                }
+            }
+        }
+    }
+    save_ledger(app, &ledger);
+    Ok(summary)
 }

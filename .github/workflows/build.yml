@@ -268,6 +268,24 @@ jobs:
       - name: Generate Android project
         run: npx tauri android init --ci
 
+      # 写真の自動アップロードで、端末の写真フォルダを読むための権限をマニフェストに足す
+      - name: Declare photo permissions
+        run: |
+          python3 - <<'PY'
+          import re
+          p = "src-tauri/gen/android/app/src/main/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          perms = (
+              '    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />\n'
+              '    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />\n'
+              '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n'
+          )
+          assert "READ_MEDIA_IMAGES" not in s
+          s = s.replace("<application", perms + "    <application", 1)
+          open(p, "w", encoding="utf-8").write(s)
+          print(s)
+          PY
+
       - name: Bundle librclone.so into the APK
         run: |
           dir=src-tauri/gen/android/app/src/main/jniLibs/${{ matrix.abi }}
