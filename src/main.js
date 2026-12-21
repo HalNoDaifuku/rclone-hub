@@ -2485,7 +2485,8 @@ async function runPhotoUpload(manual) {
   photo.lastRun = Date.now();
   if (manual) photoMsg("写真を探しています...");
   try {
-    const r = await invoke("photo_upload_run");
+    // 日時で付けるファイル名・フォルダ名は端末の現地時刻で決めるので、UTC との差(分)を渡す
+    const r = await invoke("photo_upload_run", { tzOffsetMinutes: -new Date().getTimezoneOffset() });
     if (r.total === 0) {
       if (manual) photoMsg("新しくアップロードする写真はありません");
     } else {

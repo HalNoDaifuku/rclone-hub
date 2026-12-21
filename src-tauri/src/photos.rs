@@ -80,6 +80,27 @@ fn valid_ym(y: i32, m: u32) -> bool {
     (1970..=2100).contains(&y) && (1..=12).contains(&m)
 }
 
+/// 写真の日時(撮影した場所の時刻。タイムゾーンは持たない)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhotoTime {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
+}
+
+impl PhotoTime {
+    /// アップロード後のファイル名の元: `2026_03_01_23_59_30`
+    pub fn stamp(&self) -> String {
+        format!(
+            "{:04}_{:02}_{:02}_{:02}_{:02}_{:02}",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        )
+    }
+}
+
 fn u16_at(b: &[u8], o: usize, le: bool) -> Option<u16> {
     let s = b.get(o..o + 2)?;
     Some(if le { u16::from_le_bytes([s[0], s[1]]) } else { u16::from_be_bytes([s[0], s[1]]) })
@@ -94,15 +115,24 @@ fn u32_at(b: &[u8], o: usize, le: bool) -> Option<u32> {
     })
 }
 
-/// "YYYY:MM:DD HH:MM:SS" から年と月を取り出す
-fn parse_exif_date(s: &[u8]) -> Option<(i32, u32)> {
+/// "YYYY:MM:DD HH:MM:SS" から日時を取り出す(時刻が読めないときは 00:00:00)
+fn parse_exif_date(s: &[u8]) -> Option<PhotoTime> {
     if s.len() < 10 {
         return None;
     }
-    let t = std::str::from_utf8(&s[..10]).ok()?;
-    let y: i32 = t.get(0..4)?.parse().ok()?;
-    let m: u32 = t.get(5..7)?.parse().ok()?;
-    valid_ym(y, m).then_some((y, m))
+    let t = std::str::from_utf8(s).ok()?.trim_end_matches('\0');
+    let n = |a: usize, b: usize| -> Option<u32> { t.get(a..b)?.parse().ok() };
+    let year = n(0, 4)? as i32;
+    let month = n(5, 7)?;
+    let day = n(8, 10)?;
+    if !valid_ym(year, month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (hour, minute, second) = match (n(11, 13), n(14, 16), n(17, 19)) {
+        (Some(h), Some(mi), Some(se)) if h < 24 && mi < 60 && se < 60 => (h, mi, se),
+        _ => (0, 0, 0),
+    };
+    Some(PhotoTime { year, month, day, hour, minute, second })
 }
 
 /// IFD の中から指定タグの値(ASCII の日付 or ポインタ)を探す
@@ -119,7 +149,7 @@ fn ifd_find(tiff: &[u8], ifd: usize, tag: u16, le: bool) -> Option<(u16, u32, us
     None
 }
 
-fn ascii_date_at(tiff: &[u8], (typ, count, val_at): (u16, u32, usize), le: bool) -> Option<(i32, u32)> {
+fn ascii_date_at(tiff: &[u8], (typ, count, val_at): (u16, u32, usize), le: bool) -> Option<PhotoTime> {
     if typ != 2 || count < 10 {
         return None;
     }
@@ -127,8 +157,8 @@ fn ascii_date_at(tiff: &[u8], (typ, count, val_at): (u16, u32, usize), le: bool)
     parse_exif_date(tiff.get(off..off + count as usize)?)
 }
 
-/// JPEG の先頭部分から、EXIF の撮影日(年, 月)を取り出す。無ければ None。
-pub fn date_from_exif(head: &[u8]) -> Option<(i32, u32)> {
+/// JPEG の先頭部分から、EXIF の撮影日時を取り出す。無ければ None。
+pub fn date_from_exif(head: &[u8]) -> Option<PhotoTime> {
     if head.get(0..2)? != [0xFF, 0xD8] {
         return None;
     }
@@ -174,46 +204,75 @@ pub fn date_from_exif(head: &[u8]) -> Option<(i32, u32)> {
     None
 }
 
-/// ファイル名に入っている日付(IMG_20261203_…、PXL_20250315_…、2024-07-09 など)
-pub fn date_from_name(name: &str) -> Option<(i32, u32)> {
+/// ファイル名に入っている日時(IMG_20261203_101010、PXL_20250315_101010123、2024-07-09-12-00-05 など)。
+/// 日付だけで時刻が無い名前は、時刻を 00:00:00 にして返す(2つめの値が false)。
+pub fn date_from_name(name: &str) -> Option<(PhotoTime, bool)> {
     let b = name.as_bytes();
     let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
     let num = |s: usize, n: usize| -> Option<u32> { name.get(s..s + n)?.parse().ok() };
+    let sep = |i: usize| matches!(b.get(i), Some(b'-' | b'_' | b'.' | b' '));
+    // 位置 i(区切りは1つ読み飛ばす)から HHMMSS または HH?MM?SS が続くとき、その時刻
+    let time_at = |i: usize| -> Option<(u32, u32, u32)> {
+        let i = if sep(i) { i + 1 } else { i };
+        let t = if (0..6).all(|k| digit(i + k)) {
+            (num(i, 2)?, num(i + 2, 2)?, num(i + 4, 2)?)
+        } else if (0..2).all(|k| digit(i + k))
+            && sep(i + 2)
+            && (0..2).all(|k| digit(i + 3 + k))
+            && sep(i + 5)
+            && (0..2).all(|k| digit(i + 6 + k))
+        {
+            (num(i, 2)?, num(i + 3, 2)?, num(i + 6, 2)?)
+        } else {
+            return None;
+        };
+        (t.0 < 24 && t.1 < 60 && t.2 < 60).then_some(t)
+    };
     let mut i = 0;
     while i < b.len() {
-        if digit(i) && (i == 0 || !digit(i - 1)) {
-            // YYYYMMDD(前後は数字でない)
-            if (0..8).all(|k| digit(i + k)) && !digit(i + 8) {
-                if let (Some(y), Some(m), Some(d)) = (num(i, 4), num(i + 4, 2), num(i + 6, 2)) {
-                    if valid_ym(y as i32, m) && (1..=31).contains(&d) {
-                        return Some((y as i32, m));
-                    }
-                }
-            }
-            // YYYY-MM-DD / YYYY_MM_DD / YYYY.MM.DD
-            if (0..4).all(|k| digit(i + k))
-                && matches!(b.get(i + 4), Some(b'-' | b'_' | b'.'))
-                && digit(i + 5)
-                && digit(i + 6)
-                && matches!(b.get(i + 7), Some(b'-' | b'_' | b'.'))
-                && digit(i + 8)
-                && digit(i + 9)
-            {
-                if let (Some(y), Some(m), Some(d)) = (num(i, 4), num(i + 5, 2), num(i + 8, 2)) {
-                    if valid_ym(y as i32, m) && (1..=31).contains(&d) {
-                        return Some((y as i32, m));
-                    }
-                }
+        if !digit(i) || (i > 0 && digit(i - 1)) {
+            i += 1;
+            continue;
+        }
+        let run = (0..).take_while(|k| digit(i + k)).count();
+        // (年, 月, 日, 日付の次の位置, 時刻つきの連続した数字か)
+        let found = if run == 8 || run >= 14 {
+            Some((num(i, 4), num(i + 4, 2), num(i + 6, 2), i + 8, run >= 14))
+        } else if run == 4
+            && matches!(b.get(i + 4), Some(b'-' | b'_' | b'.'))
+            && digit(i + 5)
+            && digit(i + 6)
+            && matches!(b.get(i + 7), Some(b'-' | b'_' | b'.'))
+            && digit(i + 8)
+            && digit(i + 9)
+        {
+            Some((num(i, 4), num(i + 5, 2), num(i + 8, 2), i + 10, false))
+        } else {
+            None
+        };
+        if let Some((Some(y), Some(m), Some(d), after, glued)) = found {
+            if valid_ym(y as i32, m) && (1..=31).contains(&d) {
+                let time = if glued {
+                    let (h, mi, se) = (num(after, 2)?, num(after + 2, 2)?, num(after + 4, 2)?);
+                    (h < 24 && mi < 60 && se < 60).then_some((h, mi, se))
+                } else {
+                    time_at(after)
+                };
+                let (hour, minute, second) = time.unwrap_or((0, 0, 0));
+                let t = PhotoTime { year: y as i32, month: m, day: d, hour, minute, second };
+                return Some((t, time.is_some()));
             }
         }
-        i += 1;
+        i += run.max(1);
     }
     None
 }
 
-/// UNIX 秒(UTC)から年と月
-pub fn date_from_epoch(secs: i64) -> (i32, u32) {
+/// UNIX 秒に、端末の UTC からの差(分)を足して、現地の日時にする
+pub fn time_from_epoch(secs: i64, tz_offset_minutes: i32) -> PhotoTime {
+    let secs = secs + i64::from(tz_offset_minutes) * 60;
     let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
     // Howard Hinnant の civil_from_days
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -222,16 +281,32 @@ pub fn date_from_epoch(secs: i64) -> (i32, u32) {
     let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    (y as i32, m as u32)
+    PhotoTime {
+        year: y as i32,
+        month: m as u32,
+        day: d as u32,
+        hour: (rem / 3600) as u32,
+        minute: (rem % 3600 / 60) as u32,
+        second: (rem % 60) as u32,
+    }
 }
 
-/// 入れる先の「年/月」を決める。EXIF → ファイル名 → 更新日時 の順。
-pub fn plan_date(head: &[u8], name: &str, mtime_secs: i64) -> (i32, u32) {
-    date_from_exif(head)
-        .or_else(|| date_from_name(name))
-        .unwrap_or_else(|| date_from_epoch(mtime_secs))
+/// 写真の日時を決める。EXIF → ファイル名 → 更新日時 の順。
+/// ファイル名に日付だけあるときは、時刻は更新日時から借りる。
+/// `tz_offset_minutes` は端末の UTC からの差(日本なら 540)。更新日時を現地の時刻にするのに使う。
+pub fn plan_time(head: &[u8], name: &str, mtime_secs: i64, tz_offset_minutes: i32) -> PhotoTime {
+    if let Some(t) = date_from_exif(head) {
+        return t;
+    }
+    let local = time_from_epoch(mtime_secs, tz_offset_minutes);
+    match date_from_name(name) {
+        Some((t, true)) => t,
+        Some((t, false)) => PhotoTime { hour: local.hour, minute: local.minute, second: local.second, ..t },
+        None => local,
+    }
 }
 
 /// アップロード先のフォルダ。`base` の下に `2026/12` のように作る。
@@ -241,12 +316,13 @@ pub fn dest_dir(base: &str, year: i32, month: u32) -> String {
     if base.is_empty() { ym } else { format!("{base}/{ym}") }
 }
 
-/// 同じ場所に同名の別ファイルが来たときの名前(`IMG_1.jpg` → `IMG_1-123.jpg`)
-pub fn alt_name(name: &str, stamp: i64) -> String {
-    match name.rsplit_once('.') {
-        Some((stem, ext)) => format!("{stem}-{stamp}.{ext}"),
-        None => format!("{name}-{stamp}"),
-    }
+/// アップロード後のファイル名: `2026_03_01_23_59_30.jpg`。
+/// `n` が 1 以上のときは同じ秒の別ファイル用に `2026_03_01_23_59_30_1.jpg` のように番号を付ける。
+/// 拡張子は元のファイル名のものを小文字にして使う。
+pub fn upload_name(t: &PhotoTime, original: &str, n: u32) -> String {
+    let ext = original.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    let base = if n == 0 { t.stamp() } else { format!("{}_{n}", t.stamp()) };
+    if ext.is_empty() { base } else { format!("{base}.{ext}") }
 }
 
 /// アップロード済みの印。パス・サイズ・更新時刻が同じなら同じファイルとみなす。
@@ -299,10 +375,14 @@ mod tests {
         out
     }
 
+    fn pt(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> PhotoTime {
+        PhotoTime { year, month, day, hour, minute, second }
+    }
+
     #[test]
     fn exif_date_both_byte_orders() {
-        assert_eq!(date_from_exif(&jpeg_with_exif("2026:12:03 10:20:30", true)), Some((2026, 12)));
-        assert_eq!(date_from_exif(&jpeg_with_exif("2025:03:15 01:02:03", false)), Some((2025, 3)));
+        assert_eq!(date_from_exif(&jpeg_with_exif("2026:12:03 10:20:30", true)), Some(pt(2026, 12, 3, 10, 20, 30)));
+        assert_eq!(date_from_exif(&jpeg_with_exif("2025:03:15 01:02:03", false)), Some(pt(2025, 3, 15, 1, 2, 3)));
     }
 
     #[test]
@@ -317,31 +397,49 @@ mod tests {
     }
 
     #[test]
-    fn name_dates() {
-        assert_eq!(date_from_name("PXL_20250315_101010.jpg"), Some((2025, 3)));
-        assert_eq!(date_from_name("IMG-20261203-WA0001.jpg"), Some((2026, 12)));
-        assert_eq!(date_from_name("Screenshot_2024-07-09-12-00.png"), Some((2024, 7)));
-        assert_eq!(date_from_name("2023_01_02 party.jpg"), Some((2023, 1)));
+    fn name_dates_and_times() {
+        assert_eq!(date_from_name("PXL_20250315_101010123.jpg"), Some((pt(2025, 3, 15, 10, 10, 10), true)));
+        assert_eq!(date_from_name("IMG_20261203_235930.jpg"), Some((pt(2026, 12, 3, 23, 59, 30), true)));
+        assert_eq!(date_from_name("20250315101010.jpg"), Some((pt(2025, 3, 15, 10, 10, 10), true)));
+        assert_eq!(date_from_name("IMG-20261203-WA0001.jpg"), Some((pt(2026, 12, 3, 0, 0, 0), false)));
+        assert_eq!(date_from_name("Screenshot_2024-07-09-12-00.png"), Some((pt(2024, 7, 9, 0, 0, 0), false)));
+        assert_eq!(date_from_name("2024-07-09-12-00-05.png"), Some((pt(2024, 7, 9, 12, 0, 5), true)));
+        assert_eq!(date_from_name("2023_01_02 party.jpg"), Some((pt(2023, 1, 2, 0, 0, 0), false)));
         assert_eq!(date_from_name("IMG_1234.jpg"), None);
         assert_eq!(date_from_name("IMG_20259999.jpg"), None); // 月が不正
         assert_eq!(date_from_name("123456789012.jpg"), None); // 日付ではない長い数字
+        assert_eq!(date_from_name("IMG_20261203_256199.jpg"), Some((pt(2026, 12, 3, 0, 0, 0), false))); // 不正な時刻は使わない
     }
 
     #[test]
-    fn epoch_dates() {
-        assert_eq!(date_from_epoch(0), (1970, 1));
-        assert_eq!(date_from_epoch(1_767_225_600), (2026, 1)); // 2026-01-01 00:00:00 UTC
-        assert_eq!(date_from_epoch(1_767_225_599), (2025, 12));
-        assert_eq!(date_from_epoch(1_709_164_800), (2024, 2)); // 2024-02-29
-        assert_eq!(date_from_epoch(1_709_251_200), (2024, 3)); // 2024-03-01
+    fn epoch_with_timezone() {
+        assert_eq!(time_from_epoch(0, 0), pt(1970, 1, 1, 0, 0, 0));
+        assert_eq!(time_from_epoch(1_767_225_600, 0), pt(2026, 1, 1, 0, 0, 0)); // 2026-01-01 00:00:00 UTC
+        assert_eq!(time_from_epoch(1_767_225_599, 0), pt(2025, 12, 31, 23, 59, 59));
+        assert_eq!(time_from_epoch(1_767_225_599, 540), pt(2026, 1, 1, 8, 59, 59)); // 日本時間(UTC+9)
+        assert_eq!(time_from_epoch(1_709_164_800, 0), pt(2024, 2, 29, 0, 0, 0));
+        assert_eq!(time_from_epoch(1_709_251_200, 0), pt(2024, 3, 1, 0, 0, 0));
+        assert_eq!(time_from_epoch(1_709_251_200, -300), pt(2024, 2, 29, 19, 0, 0)); // 西側の時差
     }
 
     #[test]
     fn plan_prefers_exif_then_name_then_mtime() {
         let exif = jpeg_with_exif("2026:12:03 10:20:30", true);
-        assert_eq!(plan_date(&exif, "PXL_20250315_1.jpg", 0), (2026, 12));
-        assert_eq!(plan_date(b"", "PXL_20250315_1.jpg", 0), (2025, 3));
-        assert_eq!(plan_date(b"", "IMG_1.jpg", 1_767_225_600), (2026, 1));
+        assert_eq!(plan_time(&exif, "PXL_20250315_101010.jpg", 0, 540), pt(2026, 12, 3, 10, 20, 30));
+        assert_eq!(plan_time(b"", "PXL_20250315_101010.jpg", 0, 540), pt(2025, 3, 15, 10, 10, 10));
+        // 日付だけの名前は、時刻を更新日時(現地)から借りる
+        assert_eq!(plan_time(b"", "IMG-20250315-WA0001.jpg", 1_767_225_599, 540), pt(2025, 3, 15, 8, 59, 59));
+        assert_eq!(plan_time(b"", "IMG_1.jpg", 1_767_225_599, 540), pt(2026, 1, 1, 8, 59, 59));
+    }
+
+    #[test]
+    fn upload_names_use_the_timestamp() {
+        let t = pt(2026, 3, 1, 23, 59, 30);
+        assert_eq!(t.stamp(), "2026_03_01_23_59_30");
+        assert_eq!(upload_name(&t, "PXL_20260301_235930123.jpg", 0), "2026_03_01_23_59_30.jpg");
+        assert_eq!(upload_name(&t, "IMG_1.JPEG", 0), "2026_03_01_23_59_30.jpeg");
+        assert_eq!(upload_name(&t, "IMG_1.jpg", 2), "2026_03_01_23_59_30_2.jpg");
+        assert_eq!(upload_name(&t, "noext", 0), "2026_03_01_23_59_30");
     }
 
     #[test]
@@ -387,9 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn alt_names_and_keys() {
-        assert_eq!(alt_name("IMG_1.jpg", 7), "IMG_1-7.jpg");
-        assert_eq!(alt_name("noext", 7), "noext-7");
+    fn ledger_keys() {
         assert_ne!(ledger_key("/a/b.jpg", 1, 2), ledger_key("/a/b.jpg", 1, 3));
     }
 }

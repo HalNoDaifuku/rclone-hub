@@ -819,7 +819,7 @@ fn photo_event(app: &AppHandle, phase: &str, summary: &PhotoRunSummary, current:
 
 /// 写真を探して、年/月のフォルダに分けてアップロードする(完了まで待つ)
 #[tauri::command(async)]
-pub fn photo_upload_run(app: AppHandle) -> Result<PhotoRunSummary, String> {
+pub fn photo_upload_run(app: AppHandle, tz_offset_minutes: Option<i32>) -> Result<PhotoRunSummary, String> {
     if !cfg!(target_os = "android") {
         return Err("この端末では写真の自動アップロードに未対応です".to_string());
     }
@@ -830,7 +830,7 @@ pub fn photo_upload_run(app: AppHandle) -> Result<PhotoRunSummary, String> {
     if PHOTO_RUNNING.swap(true, Ordering::SeqCst) {
         return Err("すでにアップロード中です".to_string());
     }
-    let result = run_photo_upload(&app, &settings);
+    let result = run_photo_upload(&app, &settings, tz_offset_minutes.unwrap_or(0));
     PHOTO_RUNNING.store(false, Ordering::SeqCst);
     match &result {
         Ok(s) => photo_event(&app, "done", s, ""),
@@ -841,7 +841,7 @@ pub fn photo_upload_run(app: AppHandle) -> Result<PhotoRunSummary, String> {
     result
 }
 
-fn run_photo_upload(app: &AppHandle, settings: &PhotoSettings) -> Result<PhotoRunSummary, String> {
+fn run_photo_upload(app: &AppHandle, settings: &PhotoSettings, tz_offset_minutes: i32) -> Result<PhotoRunSummary, String> {
     let rclone = load(app)?;
     let mut ledger = load_ledger(app);
     let storage = PathBuf::from("/storage/emulated/0");
@@ -862,7 +862,7 @@ fn run_photo_upload(app: &AppHandle, settings: &PhotoSettings) -> Result<PhotoRu
         let parent = c.path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         photo_event(app, "uploading", &summary, &name);
 
-        // 撮影日: EXIF → ファイル名 → 更新日時
+        // 撮影日時: EXIF → ファイル名 → 更新日時。ファイル名は「2026_03_01_23_59_30.拡張子」にする
         let head = if photos::may_have_exif(&name) {
             use std::io::Read;
             let mut buf = vec![0u8; 128 * 1024];
@@ -873,19 +873,28 @@ fn run_photo_upload(app: &AppHandle, settings: &PhotoSettings) -> Result<PhotoRu
         } else {
             Vec::new()
         };
-        let (year, month) = photos::plan_date(&head, &name, c.mtime);
-        let dir = photos::dest_dir(&settings.path, year, month);
-        // 同じ場所に同名の別ファイルがあるときは、名前を変えて上書きを避ける
-        let mut dst_name = name.clone();
-        if ledger.targets.contains(&format!("{dir}/{dst_name}")) {
-            dst_name = photos::alt_name(&name, c.mtime);
+        let taken = photos::plan_time(&head, &name, c.mtime, tz_offset_minutes);
+        let dir = photos::dest_dir(&settings.path, taken.year, taken.month);
+        let dst_fs = fs_of(&settings.remote, &dir);
+        // 同じ秒に撮った別の写真と名前が重ならないよう、空いている名前(_1, _2, …)を探す
+        let mut dst_name = photos::upload_name(&taken, &name, 0);
+        for n in 1..1000 {
+            let used = ledger.targets.contains(&format!("{dir}/{dst_name}"))
+                || rclone
+                    .call("operations/stat", &json!({ "fs": dst_fs, "remote": dst_name }))
+                    .map(|v| !v["item"].is_null())
+                    .unwrap_or(false);
+            if !used {
+                break;
+            }
+            dst_name = photos::upload_name(&taken, &name, n);
         }
 
         let r = rclone.call(
             "operations/copyfile",
             &json!({
                 "srcFs": parent, "srcRemote": name,
-                "dstFs": fs_of(&settings.remote, &dir), "dstRemote": dst_name,
+                "dstFs": dst_fs, "dstRemote": dst_name,
                 "_config": { "IgnoreExisting": true },
             }),
         );

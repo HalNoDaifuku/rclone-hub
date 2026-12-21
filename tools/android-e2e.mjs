@@ -299,9 +299,10 @@ await step("写真の自動アップロード: 初期はオフ、撮影日の年
     adb(["push", tmp, `${cam}/${name}`]);
     sh(`touch -d "${when}" "${cam}/${name}"`);
   };
-  put("PXL_20261203_101010.jpg", "2026-12-04 10:00:00"); // ファイル名の日付が優先 → 2026/12
-  put("IMG_20250315_090000.jpg", "2025-03-16 09:00:00"); // → 2025/03
-  put("plain.jpg", "2024-07-09 12:00:00"); // 日付の無い名前は更新日時 → 2024/07
+  put("PXL_20261203_101010.jpg", "2026-12-04 10:00:00"); // ファイル名の日時が優先 → 2026/12/2026_12_03_10_10_10.jpg
+  put("PXL_20261203_101010999.jpg", "2026-12-04 10:00:01"); // 同じ秒の別の写真 → 末尾に _1
+  put("IMG_20250315_090000.jpg", "2025-03-16 09:00:00"); // → 2025/03/2025_03_15_09_00_00.jpg
+  put("plain.jpg", "2024-07-09 12:00:00"); // 日時の無い名前は更新日時(端末の現地時刻)→ 2024/07/2024_07_09_12_00_00.jpg
   put(".trashed-1-old.jpg", "2024-01-01 12:00:00"); // ごみ箱の中身は送らない
   put("notes.txt", "2024-01-01 12:00:00"); // 写真ではない
 
@@ -312,18 +313,20 @@ await step("写真の自動アップロード: 初期はオフ、撮影日の年
     settings: { enabled: true, remote: "local", path: dest, folders: ["DCIM"], include_videos: false },
   });
 
-  const first = await invoke("photo_upload_run");
-  assert(first.uploaded >= 3 && first.failed === 0, `アップロード結果が想定外: ${JSON.stringify(first)}`);
+  const run = () => js("window.__TAURI__.core.invoke('photo_upload_run', { tzOffsetMinutes: -new Date().getTimezoneOffset() })");
+  const first = await run();
+  assert(first.uploaded >= 4 && first.failed === 0, `アップロード結果が想定外: ${JSON.stringify(first)}`);
   const listing = (d) => asApp(`ls files/rh/photos/${d} 2>&1`).trim();
-  assert(listing("2026/12").includes("PXL_20261203_101010.jpg"), `2026/12 に入っていない: ${listing("2026/12")}`);
-  assert(listing("2025/03").includes("IMG_20250315_090000.jpg"), `2025/03 に入っていない: ${listing("2025/03")}`);
-  assert(listing("2024/07").includes("plain.jpg"), `2024/07 に入っていない: ${listing("2024/07")}`);
+  const l1 = listing("2026/12");
+  assert(l1.includes("2026_12_03_10_10_10.jpg") && l1.includes("2026_12_03_10_10_10_1.jpg"), `2026/12 の名前が想定と違う: ${l1}`);
+  assert(listing("2025/03").includes("2025_03_15_09_00_00.jpg"), `2025/03 の名前が想定と違う: ${listing("2025/03")}`);
+  assert(listing("2024/07").includes("2024_07_09_12_00_00.jpg"), `2024/07 の名前が想定と違う: ${listing("2024/07")}`);
   const all = asApp("find files/rh/photos -type f").trim();
   assert(!all.includes("trashed") && !all.includes("notes.txt"), `送らないはずのファイルが送られた: ${all}`);
 
-  const second = await invoke("photo_upload_run");
+  const second = await run();
   assert(second.total === 0 && second.uploaded === 0, `2回目に同じ写真を送り直した: ${JSON.stringify(second)}`);
-  sh(`rm -f ${cam}/PXL_20261203_101010.jpg ${cam}/IMG_20250315_090000.jpg ${cam}/plain.jpg ${cam}/.trashed-1-old.jpg ${cam}/notes.txt`);
+  sh(`rm -f ${cam}/PXL_20261203_101010.jpg ${cam}/PXL_20261203_101010999.jpg ${cam}/IMG_20250315_090000.jpg ${cam}/plain.jpg ${cam}/.trashed-1-old.jpg ${cam}/notes.txt`);
 });
 
 await step("アプリが落ちていない", async () => {
