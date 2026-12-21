@@ -126,6 +126,14 @@ await step("アプリを起動できる", async () => {
   const pid = await waitFor(() => sh(`pidof ${PKG}`).trim().split(/\s+/)[0], 30_000, "アプリのプロセス");
   await connectCdp(pid);
   await waitFor(() => js("typeof window.__TAURI__ === 'object' && document.readyState === 'complete'"), 30_000, "画面の読み込み");
+  // エミュレーターの言語は英語なので、画面の文言で確かめるテストのために日本語表示に固定して読み込み直す
+  await js(`localStorage.setItem('lang', 'ja'); location.reload()`);
+  await sleep(1500);
+  await waitFor(
+    () => js("typeof window.__TAURI__ === 'object' && document.readyState === 'complete' && document.documentElement.lang === 'ja'"),
+    30_000,
+    "日本語表示での再読み込み",
+  );
 });
 
 await step("モバイル版として動作する(マウント非表示・設定画面あり)", async () => {
