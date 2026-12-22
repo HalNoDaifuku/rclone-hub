@@ -222,6 +222,7 @@ function openRemote(name) {
   $("path-input").value = "";
   $("file-filter").value = "";
   $("remote-grid").hidden = true;
+  $("btn-recheck").hidden = true;
   $("browser-panel").hidden = false;
   browseMsg("");
   listCurrent();
@@ -230,6 +231,7 @@ function openRemote(name) {
 function closeRemote() {
   $("browser-panel").hidden = true;
   $("remote-grid").hidden = false;
+  $("btn-recheck").hidden = false;
 }
 
 // --- ブラウズ ---
